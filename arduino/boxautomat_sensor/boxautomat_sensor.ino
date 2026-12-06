@@ -79,7 +79,7 @@
 // ---------------------------------------------------------------------------
 // Einstellungen – hier tunen!
 // ---------------------------------------------------------------------------
-const char*         FW_VERSION      = "4.2";
+const char*         FW_VERSION      = "4.3";
 const unsigned long BAUDRATE        = 115200;
 
 // Pins als GPIO-Nummern (XIAO ESP32-S3: D4 = 5, D5 = 6, D1 = 2)
@@ -339,6 +339,34 @@ bool accProbe(bool &ack, int &who) {
   return false;
 }
 
+// Alle I2C-Adressen abklopfen, in beiden Pin-Reihenfolgen und langsam: meldet sich irgendetwas?
+void i2cScanAll() {
+  Serial.print(F("INFO I2C-Suche:"));
+  uint8_t n = 0;
+  for (uint8_t swap = 0; swap < 2; swap++) {
+    i2cSda = swap ? I2C_SCL : I2C_SDA;
+    i2cScl = swap ? I2C_SDA : I2C_SCL;
+    i2cStart(20000);
+    for (uint8_t a = 0x08; a < 0x78; a++) {
+      Wire.beginTransmission(a);
+      if (Wire.endTransmission() != 0) continue;
+      accAddr = a;
+      int who = accReadReg(REG_WHO_AM_I);
+      Serial.print(swap ? F(" [vertauscht] 0x") : F(" 0x"));
+      Serial.print(a, HEX);
+      Serial.print(F(" ID=0x"));
+      Serial.print(who, HEX);
+      if (++n >= 12) break;       // loser Bus: alles "antwortet"
+    }
+  }
+  if (n == 0) Serial.print(F(" kein Geraet an irgendeiner Adresse"));
+  if (n >= 12) Serial.print(F(" ... (zu viele: Leitung lose)"));
+  Serial.println();
+  i2cSda = I2C_SDA;
+  i2cScl = I2C_SCL;
+  accAddr = ACC_ADDRS[0];
+}
+
 // Sagt, was am Bus los ist, wenn der Sensor nicht antwortet.
 void i2cDiagnose(bool ack, int who) {
   Wire.end();
@@ -372,6 +400,7 @@ void i2cDiagnose(bool ack, int who) {
     if (scl == 'L') Serial.print(F(" SCL (D5) hat Kurzschluss nach GND"));
     Serial.println();
   }
+  if (sda == 'H' && scl == 'H') i2cScanAll();
   i2cStart(I2C_SPEEDS[0]);
 }
 
