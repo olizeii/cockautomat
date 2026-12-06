@@ -54,7 +54,7 @@ def test_sensor_hint_aus_leitungsdiagnose():
     assert sensor_hint(scl) == "SCL AN D5 KURZSCHLUSS NACH GND"
     assert sensor_hint("H3LIS331 nicht gefunden: SDA=ok SCL=offen - ...") == "SCL AN D5 KOMMT NICHT AM SENSOR AN"
     assert sensor_hint("H3LIS331 nicht gefunden: SDA=offen SCL=ok - ...") == "SDA AN D4 KOMMT NICHT AM SENSOR AN"
-    assert "OHNE STROM" in sensor_hint("H3LIS331 nicht gefunden: SDA=offen SCL=offen - ...")
+    assert "SDA UND SCL KOMMEN NICHT AN" in sensor_hint("H3LIS331 nicht gefunden: SDA=offen SCL=offen - ...")
     assert sensor_hint("H3LIS331 nicht gefunden: SDA=ok SCL=ok - beide Leitungen liegen an") == "SENSOR ANTWORTET NICHT"
     assert "WACKELKONTAKT" in sensor_hint("H3LIS331 nicht gefunden: SDA=ok SCL=ok - Sensor antwortet mit falschen Daten")
     assert sensor_hint("H3LIS331 nicht gefunden: SDA=1 SCL=0 - alt") == "SCL AN D5 KOMMT NICHT AM SENSOR AN"   # Firmware 4.1

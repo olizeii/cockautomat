@@ -65,7 +65,7 @@ def sensor_hint(text: str) -> str:
     if sda == "ok" and scl == "ok":
         return "WACKELKONTAKT ODER KABEL ZU LANG" if "falsch" in text else "SENSOR ANTWORTET NICHT"
     if sda == "offen" and scl == "offen":
-        return "SENSOR OHNE STROM  3V3 UND GND PRUEFEN"
+        return "SDA UND SCL KOMMEN NICHT AN  ODER SENSOR OHNE STROM"
     teile = []
     for name, pin, zustand in (("SDA", "D4", sda), ("SCL", "D5", scl)):
         if zustand == "offen":
