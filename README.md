@@ -160,6 +160,41 @@ Weitere Konstanten oben im Sketch: `SCORE_EXPONENT` (< 1 gibt schwachen Schläge
 `PEAK_WINDOW_MS` (wie lange nach dem Auslösen die Wucht gemessen wird), `DEADTIME_MS`
 (Sperrzeit gegen Nachschwingen), `CAL_RESERVE`, `TOGGLE_COUNT` / `TOGGLE_WINDOW_MS`.
 
+## Ted / MQTT (optional)
+
+Der Boxautomat kann Schläge an Ted (Home Assistant, Mosquitto) melden und Befehle annehmen
+(`boxautomat/mqtt_bridge.py`). Ohne Broker, ohne Netz oder mit `enabled = false` läuft alles wie bisher.
+
+Einschalten in `config.toml`:
+
+```toml
+[mqtt]
+enabled = true
+host = "10.0.0.98"
+username = "mqtt-module"
+password = "…"            # nur hier, nie ins Repo (oder Umgebungsvariable BOXAUTOMAT_MQTT_PASSWORD)
+```
+
+Danach `./install.sh` noch einmal ausführen (installiert `paho-mqtt`) und den Automaten neu starten.
+
+| Topic | Richtung | Inhalt |
+| --- | --- | --- |
+| `ted/boxautomat/status` | Automat → Ted | `online` / `offline` (retained, Last Will) |
+| `ted/boxautomat/hit` | Automat → Ted | `{"punkte": 640, "rang": 2, "rekord": false, "wucht": 1234, "peak_mg": 8800, "zeit": "…"}` pro gewertetem Schlag |
+| `ted/boxautomat/state` | Automat → Ted | `{"zustand": "idle", "bildschirm": true}` (retained); Zustand `idle`, `counting`, `result`, `scoreboard` |
+| `ted/boxautomat/cmd` | Ted → Automat | `scoreboard_an`, `scoreboard_aus`, `scoreboard` (umschalten), `bildschirm_an`, `bildschirm_aus` |
+
+Befehle gehen als Text oder als JSON (`{"aktion": "scoreboard_an"}`). `bildschirm_aus` zeigt ein schwarzes Bild; mit
+`screen_off_command` / `screen_on_command` (z. B. `xset dpms force off`) schaltet zusätzlich der Monitor ab. Ein
+Schlag weckt den Bildschirm von selbst wieder. Testschläge per Tastatur werden nicht gemeldet.
+
+Ausprobieren vom PC aus:
+
+```bash
+mosquitto_sub -h 10.0.0.98 -u mqtt-module -P '…' -t 'ted/boxautomat/#' -v
+mosquitto_pub -h 10.0.0.98 -u mqtt-module -P '…' -t ted/boxautomat/cmd -m scoreboard_an
+```
+
 ## 6. Fehlersuche
 
 | Problem | Lösung |

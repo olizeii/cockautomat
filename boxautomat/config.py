@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
@@ -57,11 +58,24 @@ class AssetConfig:
 
 
 @dataclass
+class MqttConfig:
+    enabled: bool = False           # Brücke zu Ted / Home Assistant (boxautomat/mqtt_bridge.py)
+    host: str = "10.0.0.98"
+    port: int = 1883
+    username: str = ""
+    password: str = ""              # oder Umgebungsvariable BOXAUTOMAT_MQTT_PASSWORD
+    topic_prefix: str = "ted/boxautomat"
+    screen_off_command: str = ""    # optional, z.B. "xset dpms force off" (sonst nur schwarzes Bild)
+    screen_on_command: str = ""     # optional, z.B. "xset dpms force on"
+
+
+@dataclass
 class Config:
     display: DisplayConfig = field(default_factory=DisplayConfig)
     serial: SerialConfig = field(default_factory=SerialConfig)
     game: GameConfig = field(default_factory=GameConfig)
     assets: AssetConfig = field(default_factory=AssetConfig)
+    mqtt: MqttConfig = field(default_factory=MqttConfig)
     highscore_file: Path = PROJECT_DIR / "data" / "highscore.json"
     log_file: Path = PROJECT_DIR / "logs" / "boxautomat.log"
 
@@ -86,9 +100,10 @@ def load_config(path: Path | None = None) -> Config:
         return cfg
     with open(path, "rb") as f:
         data = tomllib.load(f)
-    for name in ("display", "serial", "game", "assets"):
+    for name in ("display", "serial", "game", "assets", "mqtt"):
         if name in data:
             _apply(getattr(cfg, name), data[name], name)
+    cfg.mqtt.password = os.environ.get("BOXAUTOMAT_MQTT_PASSWORD", cfg.mqtt.password)
     if "highscore_file" in data:
         p = Path(data["highscore_file"])
         cfg.highscore_file = p if p.is_absolute() else PROJECT_DIR / p
