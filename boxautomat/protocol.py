@@ -28,6 +28,23 @@ class DeviceMessage:
     text: str
 
 
+def sensor_status(msg: DeviceMessage) -> bool | None:
+    """Liest aus einer Meldung der Firmware, ob der Beschleunigungssensor erkannt ist.
+
+    True = erkannt, False = fehlt oder antwortet nicht, None = die Meldung sagt dazu nichts.
+    """
+    text = msg.text
+    if "sensor=missing" in text:
+        return False
+    if "sensor=ok" in text:
+        return True
+    if msg.level == "ERR" and ("nicht gefunden" in text or "I2C Lesefehler" in text):
+        return False
+    if msg.level == "INFO" and text.startswith("H3LIS331 ") and ("gefunden" in text or "Adresse" in text):
+        return True
+    return None
+
+
 @dataclass(frozen=True)
 class Connection:
     connected: bool

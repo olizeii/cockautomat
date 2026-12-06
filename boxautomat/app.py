@@ -14,7 +14,7 @@ from .config import Config, load_config
 from .game import Game, State
 from .highscores import Highscores
 from .protocol import (CalAbort, CalBegin, CalDone, CalHit, CalReject, CalRest, Connection,
-                       DeviceMessage, DeviceReady, Hit, SensorConfig, SwitchState)
+                       DeviceMessage, DeviceReady, Hit, SensorConfig, SwitchState, sensor_status)
 
 log = logging.getLogger("boxautomat")
 
@@ -76,7 +76,8 @@ def open_window(cfg: Config):
 
 
 def run(cfg: Config, use_serial: bool = True, max_frames: int | None = None,
-        sim_hits: list[tuple[int, int]] | None = None, sim_calibration: bool = False) -> None:
+        sim_hits: list[tuple[int, int]] | None = None, sim_calibration: bool = False,
+        sim_events: list | None = None) -> None:
     """Startet die App. max_frames/sim_hits/sim_calibration sind für automatische Tests."""
     import pygame
 
@@ -102,6 +103,10 @@ def run(cfg: Config, use_serial: bool = True, max_frames: int | None = None,
             if use_serial else NullLink())
     link.start()
     connected = False
+    sensor_ok: bool | None = None       # None = noch keine Meldung von der Firmware
+    sensor_since = 0.0                  # seit wann der Sensor erkannt ist (für "SENSOR OK")
+    last_err = ""
+    sim_events = list(sim_events or [])
     sim_hits = sorted(sim_hits or [])
     cal = Calibration()
     demo: list = demo_events(time.monotonic()) if sim_calibration else []
@@ -137,6 +142,8 @@ def run(cfg: Config, use_serial: bool = True, max_frames: int | None = None,
                             demo = demo_events(now)
 
             events = link.poll()
+            if sim_events and frame >= sim_events[0][0]:
+                events.append(sim_events.pop(0)[1])
             while demo and demo[0][0] <= now:
                 events.append(demo.pop(0)[1])
             for ev in events:
@@ -160,10 +167,20 @@ def run(cfg: Config, use_serial: bool = True, max_frames: int | None = None,
                     game.on_switch(ev.on, now)
                 elif isinstance(ev, Connection):
                     connected = ev.connected
+                    sensor_ok, last_err = None, ""
                     if connected:   # ESP32 mit nativem USB startet beim Verbinden nicht neu
                         link.send("?")
                 elif isinstance(ev, DeviceMessage):
-                    (log.error if ev.level == "ERR" else log.info)("Arduino: %s", ev.text)
+                    status = sensor_status(ev)
+                    if status is not None and status != sensor_ok:
+                        sensor_ok, sensor_since = status, now
+                        log.info("Sensor erkannt" if status else "Sensor NICHT erkannt")
+                    if ev.level != "ERR":
+                        last_err = ""
+                        log.info("Arduino: %s", ev.text)
+                    elif ev.text != last_err:      # dieselbe Fehlerzeile nicht alle 2 s ins Log
+                        last_err = ev.text
+                        log.error("Arduino: %s", ev.text)
 
             while sim_hits and frame >= sim_hits[0][0]:
                 game.on_hit(sim_hits.pop(0)[1], now)
@@ -209,7 +226,10 @@ def run(cfg: Config, use_serial: bool = True, max_frames: int | None = None,
                 overlay.draw(screen)
                 renderer.draw_idle_hud(screen, video.rect, highscores,
                                        connected or not use_serial, now,
-                                       bag_up=connected and cal.bag_down is False)
+                                       bag_up=connected and cal.bag_down is False,
+                                       sensor_missing=connected and sensor_ok is False,
+                                       sensor_found=connected and sensor_ok is True
+                                       and now - sensor_since < 30.0)
             elif game.state in (State.COUNTING, State.RESULT):
                 renderer.draw_result(screen, game, highscores.best, now)
             else:

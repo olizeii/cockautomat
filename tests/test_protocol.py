@@ -33,3 +33,15 @@ def test_example_config_loads_cleanly(caplog):
     cfg = load_config(PROJECT_DIR / "config.example.toml")
     assert not [r for r in caplog.records if r.levelname == "WARNING"]
     assert cfg.display == Config().display and cfg.game == Config().game
+
+
+def test_sensor_status_aus_firmware_meldungen():
+    from boxautomat.protocol import DeviceMessage, sensor_status
+    assert sensor_status(DeviceMessage("ERR", "H3LIS331 nicht gefunden")) is False
+    assert sensor_status(DeviceMessage("ERR", "H3LIS331 nicht gefunden - Verkabelung SDA=D4 SCL=D5 und 3V3/GND pruefen")) is False
+    assert sensor_status(DeviceMessage("ERR", "I2C Lesefehler")) is False
+    assert sensor_status(DeviceMessage("INFO", "fw=4.0 sensor=missing range_g=400")) is False
+    assert sensor_status(DeviceMessage("INFO", "fw=4.0 sensor=ok range_g=400")) is True
+    assert sensor_status(DeviceMessage("INFO", "H3LIS331 gefunden")) is True
+    assert sensor_status(DeviceMessage("INFO", "H3LIS331 an Adresse 0x18")) is True
+    assert sensor_status(DeviceMessage("INFO", "Schlag ignoriert: Bag ist oben")) is None

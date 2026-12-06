@@ -112,6 +112,10 @@ Das Skript erledigt Folgendes:
 
 Das Log liegt in `logs/boxautomat.log`.
 
+Unten rechts steht der Sensorstatus: **KEIN USB** (ESP32 nicht verbunden), **KEIN SENSOR** (ESP32 da, aber der
+H3LIS331 antwortet nicht; in der Mitte steht dann „SENSOR NICHT ERKANNT“) oder 30 Sekunden lang **SENSOR OK**,
+sobald er erkannt wurde. Ohne Sensor startet auch die Kalibrierung nicht.
+
 ## 5. Einstellen / Kalibrieren
 
 **Bildschirm:** In `config.toml` unter `[display]` die Option `display_index` setzen (0 = Laptop, 1 = Zweitbildschirm).
