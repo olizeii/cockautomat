@@ -28,6 +28,53 @@ class DeviceMessage:
     text: str
 
 
+def sensor_status(msg: DeviceMessage) -> bool | None:
+    """Liest aus einer Meldung der Firmware, ob der Beschleunigungssensor erkannt ist.
+
+    True = erkannt, False = fehlt oder antwortet nicht, None = die Meldung sagt dazu nichts.
+    """
+    text = msg.text
+    if "sensor=missing" in text:
+        return False
+    if "sensor=ok" in text:
+        return True
+    if msg.level == "ERR" and ("nicht gefunden" in text or "I2C Lesefehler" in text):
+        return False
+    if msg.level == "INFO" and text.startswith("H3LIS331 ") and ("gefunden" in text or "Adresse" in text):
+        return True
+    return None
+
+
+SENSOR_HINT_DEFAULT = "KABEL AM SENSOR PRUEFEN"
+
+
+def sensor_hint(text: str) -> str:
+    """Kurzer Bildschirmtext zur Leitungsdiagnose der Firmware.
+
+    Firmware 4.1 meldet "SDA=1 SCL=0", ab 4.2 "SDA=ok SCL=offen|masse".
+    """
+    def lage(name: str) -> str | None:
+        for wert, sinn in (("ok", "ok"), ("1", "ok"), ("offen", "offen"), ("0", "offen"), ("masse", "masse")):
+            if f"{name}={wert}" in text:
+                return sinn
+        return None
+
+    sda, scl = lage("SDA"), lage("SCL")
+    if sda is None or scl is None:
+        return SENSOR_HINT_DEFAULT
+    if sda == "ok" and scl == "ok":
+        return "WACKELKONTAKT ODER KABEL ZU LANG" if "falsch" in text else "SENSOR ANTWORTET NICHT"
+    if sda == "offen" and scl == "offen":
+        return "SDA UND SCL KOMMEN NICHT AN  ODER SENSOR OHNE STROM"
+    teile = []
+    for name, pin, zustand in (("SDA", "D4", sda), ("SCL", "D5", scl)):
+        if zustand == "offen":
+            teile.append(f"{name} AN {pin} KOMMT NICHT AM SENSOR AN")
+        elif zustand == "masse":
+            teile.append(f"{name} AN {pin} KURZSCHLUSS NACH GND")
+    return "  ".join(teile)
+
+
 @dataclass(frozen=True)
 class Connection:
     connected: bool

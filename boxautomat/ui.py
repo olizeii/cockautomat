@@ -317,7 +317,8 @@ class Renderer:
 
     # -- Szenen --------------------------------------------------------------
     def draw_idle_hud(self, screen, video_rect, highscores: Highscores, connected: bool,
-                      now: float, bag_up: bool = False) -> None:
+                      now: float, bag_up: bool = False, sensor_missing: bool = False,
+                      sensor_found: bool = False, sensor_hint: str = "") -> None:
         u = self.u
         _vx, vy, _vw, vh = video_rect
         top_m, bot_m = vy, self.h - (vy + vh)
@@ -347,17 +348,30 @@ class Renderer:
         self._put(screen, self.text(self.f_seg, best, AMBER, aa=True), x, cy - 0.4 * u, "topleft")
 
         # Mitte: Aufforderung, blinkt im Arcade-Takt
-        if (now % 1.2) < 0.85:
+        if sensor_missing:      # ohne Sensor zählt kein Schlag, also nicht dazu auffordern
+            if (now % 1.2) < 0.85:
+                call = self.text(self.f_mid, "SENSOR NICHT ERKANNT", RED, outline=self._ol(self.f_mid))
+                self._put(screen, call, self.w / 2, cy - 1.6 * u)
+            hint = self.text(self.f_tiny, sensor_hint or "KABEL AM SENSOR PRUEFEN", WHITE, outline=2)
+            self._put(screen, hint, self.w / 2, cy + 2.6 * u)
+        elif (now % 1.2) < 0.85:
             label, grad = ("BAG RUNTERLASSEN", ICE) if bag_up else ("HAU DRAUF", FIRE)
             call = self.text(self.f_mid, label, gradient=grad, outline=self._ol(self.f_mid))
             self._put(screen, call, self.w / 2, cy)
 
-        # rechts: Sensorstatus, nur wenn etwas fehlt
+        # rechts: Sensorstatus. Rot, solange etwas fehlt; grün kurz nachdem der Sensor erkannt wurde
+        status = None
         if not connected:
-            label = self.text(self.f_small, "NO SENSOR", RED, outline=2)
+            status = ("KEIN USB", RED)
+        elif sensor_missing:
+            status = ("KEIN SENSOR", RED)
+        elif sensor_found:
+            status = ("SENSOR OK", GREEN)
+        if status:
+            label = self.text(self.f_small, status[0], status[1], outline=2)
             r = self._put(screen, label, self.w - 4 * u, cy, "midright")
-            if int(now * 2) % 2 == 0:
-                pygame.draw.circle(screen, RED, (int(r.left - 2 * u), int(cy)), int(1.1 * u))
+            if status[1] == GREEN or int(now * 2) % 2 == 0:
+                pygame.draw.circle(screen, status[1], (int(r.left - 2 * u), int(cy)), int(1.1 * u))
 
     def draw_result(self, screen, game: Game, best: int, now: float) -> None:
         u = self.u
