@@ -49,19 +49,30 @@ SENSOR_HINT_DEFAULT = "KABEL AM SENSOR PRUEFEN"
 
 
 def sensor_hint(text: str) -> str:
-    """Kurzer Bildschirmtext zur Leitungsdiagnose der Firmware (ab 4.1: "... SDA=1 SCL=0 ...")."""
-    if "Daten aber falsch" in text:
-        return "WACKELKONTAKT ODER KABEL ZU LANG"
-    sda, scl = "SDA=1" in text, "SCL=1" in text
-    if "SDA=" not in text or "SCL=" not in text:
+    """Kurzer Bildschirmtext zur Leitungsdiagnose der Firmware.
+
+    Firmware 4.1 meldet "SDA=1 SCL=0", ab 4.2 "SDA=ok SCL=offen|masse".
+    """
+    def lage(name: str) -> str | None:
+        for wert, sinn in (("ok", "ok"), ("1", "ok"), ("offen", "offen"), ("0", "offen"), ("masse", "masse")):
+            if f"{name}={wert}" in text:
+                return sinn
+        return None
+
+    sda, scl = lage("SDA"), lage("SCL")
+    if sda is None or scl is None:
         return SENSOR_HINT_DEFAULT
-    if not sda and not scl:
+    if sda == "ok" and scl == "ok":
+        return "WACKELKONTAKT ODER KABEL ZU LANG" if "falsch" in text else "SENSOR ANTWORTET NICHT"
+    if sda == "offen" and scl == "offen":
         return "SENSOR OHNE STROM  3V3 UND GND PRUEFEN"
-    if not sda:
-        return "SDA AN D4 HAT KEINEN KONTAKT"
-    if not scl:
-        return "SCL AN D5 HAT KEINEN KONTAKT"
-    return "SDA UND SCL VERTAUSCHT"
+    teile = []
+    for name, pin, zustand in (("SDA", "D4", sda), ("SCL", "D5", scl)):
+        if zustand == "offen":
+            teile.append(f"{name} AN {pin} KOMMT NICHT AM SENSOR AN")
+        elif zustand == "masse":
+            teile.append(f"{name} AN {pin} KURZSCHLUSS NACH GND")
+    return "  ".join(teile)
 
 
 @dataclass(frozen=True)
