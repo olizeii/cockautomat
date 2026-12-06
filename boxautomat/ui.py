@@ -318,7 +318,7 @@ class Renderer:
     # -- Szenen --------------------------------------------------------------
     def draw_idle_hud(self, screen, video_rect, highscores: Highscores, connected: bool,
                       now: float, bag_up: bool = False, sensor_missing: bool = False,
-                      sensor_found: bool = False) -> None:
+                      sensor_found: bool = False, sensor_hint: str = "") -> None:
         u = self.u
         _vx, vy, _vw, vh = video_rect
         top_m, bot_m = vy, self.h - (vy + vh)
@@ -352,7 +352,7 @@ class Renderer:
             if (now % 1.2) < 0.85:
                 call = self.text(self.f_mid, "SENSOR NICHT ERKANNT", RED, outline=self._ol(self.f_mid))
                 self._put(screen, call, self.w / 2, cy - 1.6 * u)
-            hint = self.text(self.f_tiny, "KABEL AM SENSOR PRUEFEN", WHITE, outline=2)
+            hint = self.text(self.f_tiny, sensor_hint or "KABEL AM SENSOR PRUEFEN", WHITE, outline=2)
             self._put(screen, hint, self.w / 2, cy + 2.6 * u)
         elif (now % 1.2) < 0.85:
             label, grad = ("BAG RUNTERLASSEN", ICE) if bag_up else ("HAU DRAUF", FIRE)

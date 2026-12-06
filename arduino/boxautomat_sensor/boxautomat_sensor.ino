@@ -79,7 +79,7 @@
 // ---------------------------------------------------------------------------
 // Einstellungen – hier tunen!
 // ---------------------------------------------------------------------------
-const char*         FW_VERSION      = "4.0";
+const char*         FW_VERSION      = "4.1";
 const unsigned long BAUDRATE        = 115200;
 
 // Pins als GPIO-Nummern (XIAO ESP32-S3: D4 = 5, D5 = 6, D1 = 2)
@@ -175,6 +175,15 @@ bool  posCandidate = true;
 unsigned long posChangedAt = 0;
 
 bool sensorOk = false;
+// I2C-Takt: Bei langen Kabeln kommen die Daten mit 400 kHz verfälscht an. accInit() nimmt den
+// schnellsten Takt, bei dem der Sensor seine Kennung mehrmals hintereinander richtig meldet.
+const uint32_t I2C_SPEEDS[]   = {400000, 200000, 100000, 50000, 20000};
+uint32_t       i2cHz          = 400000;
+const uint8_t  I2C_ERR_LIMIT  = 25;      // so viele Lesefehler in Folge -> Sensor gilt als weg
+uint8_t        i2cErrStreak   = 0;
+unsigned long  i2cErrTotal    = 0;
+unsigned long  lastSampleUs   = 0;
+float          sampleMs       = 1.0f;    // Abstand zum vorigen Messwert (für die Wucht)
 unsigned long lastSensorRetry = 0;
 bool lastClipped = false;                    // letzte Messung hatte eine Achse am Anschlag
 
@@ -273,20 +282,68 @@ int accReadReg(uint8_t reg) {
   return Wire.read();
 }
 
+void i2cStart(uint32_t hz) {
+  Wire.end();
+  Wire.begin(I2C_SDA, I2C_SCL);
+  Wire.setClock(hz);
+  Wire.setTimeOut(20);        // hängt der I2C-Bus (Wackelkontakt), nicht einfrieren
+  i2cHz = hz;
+}
+
+// Sagt, was am Bus los ist, wenn der Sensor nicht sauber antwortet. Die Platine des Sensors zieht
+// SDA und SCL über Widerstände auf 3V3. Mit dem schwachen Pull-down des ESP32 gemessen heißt
+// 1 = Leitung ist dran und der Sensor hat Strom, 0 = Leitung ab oder Sensor ohne Strom.
+void i2cDiagnose(bool ack, int who) {
+  Wire.end();
+  pinMode(I2C_SDA, INPUT_PULLDOWN);
+  pinMode(I2C_SCL, INPUT_PULLDOWN);
+  delay(3);
+  int sda = digitalRead(I2C_SDA), scl = digitalRead(I2C_SCL);
+  pinMode(I2C_SDA, INPUT);
+  pinMode(I2C_SCL, INPUT);
+  i2cStart(I2C_SPEEDS[0]);
+  Serial.print(F("ERR H3LIS331 nicht gefunden: SDA="));
+  Serial.print(sda); Serial.print(F(" SCL=")); Serial.print(scl);
+  if (ack) {
+    Serial.print(F(" Sensor antwortet, Daten aber falsch (ID 0x"));
+    Serial.print(who, HEX);
+    Serial.println(F(" statt 0x32) - Wackelkontakt, Kabel zu lang oder SDA/SCL beruehren sich"));
+  } else if (!sda && !scl) {
+    Serial.println(F(" - Sensor ohne Strom (3V3/GND) oder beide Datenleitungen ab"));
+  } else if (!sda) {
+    Serial.println(F(" - SDA (D4) hat keinen Kontakt"));
+  } else if (!scl) {
+    Serial.println(F(" - SCL (D5) hat keinen Kontakt"));
+  } else {
+    Serial.println(F(" - Leitungen liegen an, Sensor antwortet nicht (SDA/SCL vertauscht?)"));
+  }
+}
+
 bool accInit() {
+  bool ack = false, found = false;
   int who = -1;
-  for (uint8_t a : ACC_ADDRS) {            // beide möglichen Adressen probieren
-    accAddr = a;
-    who = accReadReg(REG_WHO_AM_I);
-    if (who >= 0) break;
+  for (uint32_t hz : I2C_SPEEDS) {
+    i2cStart(hz);
+    for (uint8_t a : ACC_ADDRS) {            // beide möglichen Adressen probieren
+      accAddr = a;
+      uint8_t good = 0;
+      for (uint8_t i = 0; i < 20; i++) {     // Kennung muss 20-mal hintereinander stimmen
+        int w = accReadReg(REG_WHO_AM_I);
+        if (w >= 0) { ack = true; who = w; }
+        if (w != 0x32) break;
+        good++;
+      }
+      if (good == 20) { found = true; break; }
+    }
+    if (found) break;
   }
-  if (who < 0) return false;
+  if (!found) { i2cDiagnose(ack, who); return false; }
   Serial.print(F("INFO H3LIS331 an Adresse 0x"));
-  Serial.println(accAddr, HEX);
-  if (who != 0x32) {
-    Serial.print(F("INFO unerwartete Sensor-ID 0x"));
-    Serial.println(who, HEX);
-  }
+  Serial.print(accAddr, HEX);
+  Serial.print(F(", I2C "));
+  Serial.print(i2cHz / 1000);
+  Serial.println(F(" kHz"));
+  i2cErrStreak = 0;
   uint8_t fs;
   if (RANGE_G <= 100)      { fs = 0x00; gPerDigit = 0.049f; }
   else if (RANGE_G <= 200) { fs = 0x10; gPerDigit = 0.098f; }
@@ -605,6 +662,9 @@ void handleCommands(unsigned long now) {
         Serial.println(FW_VERSION);
         Serial.print(F("INFO fw=")); Serial.print(FW_VERSION);
         Serial.print(F(" sensor=")); Serial.print(sensorOk ? F("ok") : F("missing"));
+        Serial.print(F(" i2c_khz=")); Serial.print(i2cHz / 1000);
+        Serial.print(F(" i2c_fehler=")); Serial.print(i2cErrTotal);
+        Serial.print(F(" hz=")); Serial.print(sampleRate);
         Serial.print(F(" range_g=")); Serial.print(RANGE_G);
         Serial.print(F(" trigger_g=")); Serial.print(triggerG);
         Serial.print(F(" max_wucht=")); Serial.print(maxW, 0);
@@ -649,9 +709,7 @@ void setup() {
 #if ARDUINO_USB_CDC_ON_BOOT && ARDUINO_USB_MODE
   Serial.setTxTimeoutMs(0);   // ohne PC am USB nicht bei jedem print hängen bleiben
 #endif
-  Wire.begin(I2C_SDA, I2C_SCL);
-  Wire.setClock(400000);
-  Wire.setTimeOut(20);        // hängt der I2C-Bus (Wackelkontakt), nicht einfrieren
+  i2cStart(I2C_SPEEDS[0]);
 
   fromEeprom = loadSettings();
   Serial.print(F("READY "));
@@ -662,7 +720,7 @@ void setup() {
   if (sensorOk) {
     calibrate();
   } else {
-    Serial.println(F("ERR H3LIS331 nicht gefunden - Verkabelung SDA=D4 SCL=D5 und 3V3/GND pruefen"));
+    Serial.println(F("INFO Verkabelung: VIN=3V3 GND=GND SDA=D4 SCL=D5"));
   }
   if (!fromEeprom) {            // noch nie kalibriert -> sobald der Sensor da ist
     calPending = true;
@@ -685,7 +743,6 @@ void loop() {
       lastSensorRetry = now;
       sensorOk = accInit();
       if (sensorOk) { calibrate(); Serial.println(F("INFO H3LIS331 gefunden")); }
-      else Serial.println(F("ERR H3LIS331 nicht gefunden"));
     }
     return;
   }
@@ -697,6 +754,8 @@ void loop() {
   float x, y, z;
   int got = accRead(x, y, z);
   if (got < 0) {
+    i2cErrTotal++;
+    if (++i2cErrStreak < I2C_ERR_LIMIT) return;   // einzelne Aussetzer überbrücken
     sensorOk = false;
     state = IDLE;
     if (calStep != CAL_OFF) calAbort(now);
@@ -704,6 +763,12 @@ void loop() {
     return;
   }
   if (got == 0) return;         // noch kein neuer Messwert (Sensor liefert 1000 pro Sekunde)
+  i2cErrStreak = 0;
+  // Bei langsamem I2C-Takt kommen weniger als 1000 Messwerte pro Sekunde an. Damit die Wucht
+  // gleich bleibt, zählt jeder Messwert für die Zeit seit dem vorigen.
+  unsigned long us = micros();
+  sampleMs = constrain((us - lastSampleUs) / 1000.0f, 0.5f, 5.0f);
+  lastSampleUs = us;
 
   // gleitender Mittelwert gegen das Sensorrauschen
   smoothBuf[smoothIdx][0] = x;
@@ -763,7 +828,7 @@ void loop() {
           state = MEASURING;
           stateSince = now;
           peakG = g;
-          wucht = g;
+          wucht = g * sampleMs;
           peakClipped = lastClipped;
           break;
         }
@@ -781,7 +846,7 @@ void loop() {
 
     case MEASURING:
       if (g > peakG) peakG = g;
-      wucht += g;               // 1 Messwert pro ms -> Summe = Fläche in g*ms
+      wucht += g * sampleMs;    // Fläche unter der Kurve in g*ms
       peakClipped |= lastClipped;
       if (now - stateSince >= PEAK_WINDOW_MS) {
         state = DEADTIME;

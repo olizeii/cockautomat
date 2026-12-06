@@ -14,7 +14,7 @@ from .config import Config, load_config
 from .game import Game, State
 from .highscores import Highscores
 from .protocol import (CalAbort, CalBegin, CalDone, CalHit, CalReject, CalRest, Connection,
-                       DeviceMessage, DeviceReady, Hit, SensorConfig, SwitchState, sensor_status)
+                       DeviceMessage, DeviceReady, Hit, SensorConfig, SwitchState, sensor_hint, sensor_status)
 
 log = logging.getLogger("boxautomat")
 
@@ -106,6 +106,7 @@ def run(cfg: Config, use_serial: bool = True, max_frames: int | None = None,
     sensor_ok: bool | None = None       # None = noch keine Meldung von der Firmware
     sensor_since = 0.0                  # seit wann der Sensor erkannt ist (für "SENSOR OK")
     last_err = ""
+    hint = ""                           # Leitungsdiagnose der Firmware für den Bildschirm
     sim_events = list(sim_events or [])
     sim_hits = sorted(sim_hits or [])
     cal = Calibration()
@@ -180,6 +181,8 @@ def run(cfg: Config, use_serial: bool = True, max_frames: int | None = None,
                         log.info("Arduino: %s", ev.text)
                     elif ev.text != last_err:      # dieselbe Fehlerzeile nicht alle 2 s ins Log
                         last_err = ev.text
+                        if status is False:
+                            hint = sensor_hint(ev.text)
                         log.error("Arduino: %s", ev.text)
 
             while sim_hits and frame >= sim_hits[0][0]:
@@ -228,6 +231,7 @@ def run(cfg: Config, use_serial: bool = True, max_frames: int | None = None,
                                        connected or not use_serial, now,
                                        bag_up=connected and cal.bag_down is False,
                                        sensor_missing=connected and sensor_ok is False,
+                                       sensor_hint=hint,
                                        sensor_found=connected and sensor_ok is True
                                        and now - sensor_since < 30.0)
             elif game.state in (State.COUNTING, State.RESULT):

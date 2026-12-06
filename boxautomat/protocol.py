@@ -45,6 +45,25 @@ def sensor_status(msg: DeviceMessage) -> bool | None:
     return None
 
 
+SENSOR_HINT_DEFAULT = "KABEL AM SENSOR PRUEFEN"
+
+
+def sensor_hint(text: str) -> str:
+    """Kurzer Bildschirmtext zur Leitungsdiagnose der Firmware (ab 4.1: "... SDA=1 SCL=0 ...")."""
+    if "Daten aber falsch" in text:
+        return "WACKELKONTAKT ODER KABEL ZU LANG"
+    sda, scl = "SDA=1" in text, "SCL=1" in text
+    if "SDA=" not in text or "SCL=" not in text:
+        return SENSOR_HINT_DEFAULT
+    if not sda and not scl:
+        return "SENSOR OHNE STROM  3V3 UND GND PRUEFEN"
+    if not sda:
+        return "SDA AN D4 HAT KEINEN KONTAKT"
+    if not scl:
+        return "SCL AN D5 HAT KEINEN KONTAKT"
+    return "SDA UND SCL VERTAUSCHT"
+
+
 @dataclass(frozen=True)
 class Connection:
     connected: bool
