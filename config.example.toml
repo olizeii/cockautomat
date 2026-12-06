@@ -34,4 +34,14 @@ overlay_chroma_tolerance = 40  # wie dunkel ein Pixel sein muss, um durchsichtig
 font_digital = "fonts/dseg7-classic-latin-400-normal.ttf"
 font_arcade = "fonts/ARCADECLASSIC.TTF"
 
+[mqtt]
+enabled = false                # true = Schläge an Ted melden und Befehle annehmen (README, "Ted / MQTT")
+host = "10.0.0.98"             # Mosquitto in Home Assistant
+port = 1883
+username = "mqtt-module"
+password = ""                  # steht nur in config.toml, nie im Repo
+topic_prefix = "ted/boxautomat"
+screen_off_command = ""        # optional, z.B. "xset dpms force off"; leer = nur schwarzes Bild
+screen_on_command = ""         # optional, z.B. "xset dpms force on"
+
 # highscore_file = "data/highscore.json"
