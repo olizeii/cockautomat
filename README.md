@@ -165,11 +165,11 @@ Weitere Konstanten oben im Sketch: `SCORE_EXPONENT` (< 1 gibt schwachen Schläge
 (Sperrzeit gegen Nachschwingen), `CAL_RESERVE`, `TOGGLE_COUNT` / `TOGGLE_WINDOW_MS`.
 
 ## 6. Fehlersuche
-| „KEIN SENSOR“ / „SENSOR NICHT ERKANNT“ | Kabel zum H3LIS331 prüfen: VIN→3V3, GND→GND, SDA→D4, SCL→D5. Die Firmware sucht alle 2 s neu |
 
 | Problem | Lösung |
 |---|---|
 | „KEIN USB“ blinkt unten rechts | USB-Kabel prüfen, `ls /dev/ttyUSB* /dev/ttyACM*`, Gruppe `dialout`, brltty entfernen |
+| „KEIN SENSOR“ / „SENSOR NICHT ERKANNT“ | Kabel zum H3LIS331 prüfen: VIN→3V3, GND→GND, SDA→D4, SCL→D5. Die Firmware sucht alle 2 s neu |
 | `ERR H3LIS331 nicht gefunden` im Log | SDA an D4, SCL an D5? Vertauscht? 3V3/GND? Bei anderem Board die GPIO-Nummern `I2C_SDA`/`I2C_SCL` im Sketch anpassen |
 | Im Seriellen Monitor kommt nichts | „USB CDC On Boot: Enabled“ einstellen und neu hochladen |
 | Schalter zeigt immer `S1` | der Pin ist dauerhaft mit GND verbunden: Schalterbeine prüfen (mittleres Bein an den Pin) |
