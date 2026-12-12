@@ -108,6 +108,7 @@ Das Skript erledigt Folgendes:
 | `Leertaste` | Test-Schlag mit Zufallswert |
 | `1`–`9` | Test-Schlag mit 111 … 999 |
 | `Tab` | Scoreboard ein/aus |
+| `S` | Slotmaschine an/aus |
 | `K` | Kalibrierung starten / abbrechen (mit `--no-serial`: Demo-Ablauf) |
 | `Esc` / `Q` | Beenden |
 
@@ -186,9 +187,10 @@ Danach `./install.sh` noch einmal ausführen (installiert `paho-mqtt`) und den A
 | --- | --- | --- |
 | `ted/boxautomat/status` | Automat → Ted | `online` / `offline` (retained, Last Will) |
 | `ted/boxautomat/hit` | Automat → Ted | `{"punkte": 640, "rang": 2, "rekord": false, "wucht": 1234, "peak_mg": 8800, "zeit": "…", "id": "1765560000-1", "name_gesucht": true}` pro gewertetem Schlag |
-| `ted/boxautomat/state` | Automat → Ted | `{"zustand": "idle", "bildschirm": true}` (retained); Zustand `idle`, `counting`, `result`, `scoreboard` |
+| `ted/boxautomat/state` | Automat → Ted | `{"zustand": "idle", "bildschirm": true, "modus": "boxen", "muenzen": 100, …}` (retained); Zustand `idle`, `counting`, `result`, `scoreboard`; Modus `boxen` oder `slot` |
+| `ted/boxautomat/slot` | Automat → Ted | `{"walzen": ["SIEBEN", "SIEBEN", "SIEBEN"], "einsatz": 5, "faktor": 100, "art": "jackpot", "gewinn": 500, "muenzen": 595, "jackpot": true, "aufgefuellt": false, "schlag": 912, "zeit": "…"}` pro Dreh im Slot-Modus (statt `hit`) |
 | `ted/boxautomat/highscores` | Automat → Ted | `{"monat": "2026-12", "eintraege": [{"platz": 1, "punkte": 912, "name": "OLLI", "datum": "12.12.2026", "id": "…"}]}` (retained, nach jeder Änderung) |
-| `ted/boxautomat/cmd` | Ted → Automat | `scoreboard_an`, `scoreboard_aus`, `scoreboard` (umschalten), `bildschirm_an`, `bildschirm_aus`, `kalibrieren`, `kalibrieren_abbrechen`, `highscores_reset` (auch `reset`), `highscores` (Liste neu senden), `{"aktion": "name", "name": "Olli", "id": "…"}` |
+| `ted/boxautomat/cmd` | Ted → Automat | `scoreboard_an`, `scoreboard_aus`, `scoreboard` (umschalten), `bildschirm_an`, `bildschirm_aus`, `kalibrieren`, `kalibrieren_abbrechen`, `highscores_reset` (auch `reset`), `highscores` (Liste neu senden), `{"aktion": "name", "name": "Olli", "id": "…"}`, `slot_an` (auch `slotmaschine`), `slot_aus` (auch `boxen`), `slot` (umschalten), `muenzen_auffuellen` |
 
 Befehle gehen als Text oder als JSON (`{"aktion": "scoreboard_an"}`). `bildschirm_aus` zeigt ein schwarzes Bild; mit
 `screen_off_command` / `screen_on_command` (z. B. `xset dpms force off`) schaltet zusätzlich der Monitor ab. Ein
@@ -204,6 +206,26 @@ in Großbuchstaben ohne Umlaute gespeichert (Ä → AE), höchstens 10 Zeichen, 
 `monthly_reset = true` (Standard) passiert das am Monatsersten von selbst, im Leerlauf und spätestens eine Minute
 nach Mitternacht. Die alte Liste geht nie verloren, sie landet in `data/highscore_archiv/<monat>.json`.
 
+**Slotmaschine („Lucky Punch“):** Mit `slot_an` wird der Boxautomat zum einarmigen Banditen, der Sandsack ist der
+Hebel. Statt der Punkte zeigt der Bildschirm drei Walzen. Ein Schlag lässt sie losdrehen, dann rasten sie nacheinander
+ein. Sind die ersten zwei gleich, dreht die dritte zur Spannung länger. Je fester der Schlag, desto höher der Einsatz
+(Klaps 1 Münze bis Volltreffer `max_einsatz`, Standard 5). Die Münzen gehören dem ganzen Automaten, es gibt
+`start_muenzen` (Standard 100) zu Beginn und nach jeder Pleite. Slot-Drehs zählen nicht für die Bestenliste.
+
+| Gewinnlinie | Auszahlung (× Einsatz) |
+| --- | --- |
+| 7 7 7 (Jackpot, etwa 1 zu 1300) | 100 |
+| BAR BAR BAR | 40 |
+| Stern × 3 | 20 |
+| Glocke × 3 | 12 |
+| Zitrone × 3 | 6 |
+| Kirsche × 3 | 5 |
+| zwei Kirschen irgendwo | 2 |
+| zwei gleiche nebeneinander | 1 (Einsatz zurück) |
+
+Auf Dauer zahlt der Automat etwa 92 % zurück, bei etwa 40 % der Drehs gibt es etwas. Modus, Münzen und Walzenstellung
+stehen in `data/slot.json` und überstehen einen Neustart. Einstellungen unter `[slot]` in `config.toml`.
+
 Ausprobieren vom PC aus:
 
 ```bash
@@ -211,6 +233,7 @@ mosquitto_sub -h 10.0.0.98 -u mqtt-module -P '…' -t 'ted/boxautomat/#' -v
 mosquitto_pub -h 10.0.0.98 -u mqtt-module -P '…' -t ted/boxautomat/cmd -m scoreboard_an
 mosquitto_pub -h 10.0.0.98 -u mqtt-module -P '…' -t ted/boxautomat/cmd -m highscores_reset
 mosquitto_pub -h 10.0.0.98 -u mqtt-module -P '…' -t ted/boxautomat/cmd -m '{"aktion": "name", "name": "Olli"}'
+mosquitto_pub -h 10.0.0.98 -u mqtt-module -P '…' -t ted/boxautomat/cmd -m slot_an
 ```
 
 ## 6. Fehlersuche

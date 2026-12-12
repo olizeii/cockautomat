@@ -47,6 +47,13 @@ class GameConfig:
 
 
 @dataclass
+class SlotConfig:
+    start_modus: str = "boxen"      # Modus beim allerersten Start: "boxen" | "slot" (danach gespeichert)
+    start_muenzen: int = 100        # so viele Münzen gibt es zu Beginn und nach jeder Pleite
+    max_einsatz: int = 5            # Einsatz für einen Volltreffer (ein Klaps setzt 1 Münze)
+
+
+@dataclass
 class AssetConfig:
     idle_video: str = "videos/idle_loop.mp4"
     ready_overlay_video: str = "videos/ready_overlay.mp4"
@@ -78,7 +85,9 @@ class Config:
     game: GameConfig = field(default_factory=GameConfig)
     assets: AssetConfig = field(default_factory=AssetConfig)
     mqtt: MqttConfig = field(default_factory=MqttConfig)
+    slot: SlotConfig = field(default_factory=SlotConfig)
     highscore_file: Path = PROJECT_DIR / "data" / "highscore.json"
+    slot_file: Path | None = None   # leer = slot.json neben der Bestenliste
     log_file: Path = PROJECT_DIR / "logs" / "boxautomat.log"
 
 
@@ -102,11 +111,12 @@ def load_config(path: Path | None = None) -> Config:
         return cfg
     with open(path, "rb") as f:
         data = tomllib.load(f)
-    for name in ("display", "serial", "game", "assets", "mqtt"):
+    for name in ("display", "serial", "game", "assets", "mqtt", "slot"):
         if name in data:
             _apply(getattr(cfg, name), data[name], name)
     cfg.mqtt.password = os.environ.get("BOXAUTOMAT_MQTT_PASSWORD", cfg.mqtt.password)
-    if "highscore_file" in data:
-        p = Path(data["highscore_file"])
-        cfg.highscore_file = p if p.is_absolute() else PROJECT_DIR / p
+    for key in ("highscore_file", "slot_file"):
+        if key in data:
+            p = Path(data[key])
+            setattr(cfg, key, p if p.is_absolute() else PROJECT_DIR / p)
     return cfg
