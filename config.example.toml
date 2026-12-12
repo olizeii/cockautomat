@@ -29,6 +29,13 @@ highscore_count = 10
 monthly_reset = true     # Bestenliste am Monatsersten leeren (alte Liste: data/highscore_archiv/)
 ask_name = "top10"       # Ted fragt nach dem Namen: "top10" (neuer Platz), "rekord" oder "nie"
 
+[slot]
+# Slotmaschine: statt der Punkte drehen sich drei Walzen, je fester der Schlag, desto höher
+# der Einsatz. Umschalten per Ted/Stream Deck (MQTT "slot_an"/"slot_aus") oder Taste S.
+start_modus = "boxen"    # Modus beim allerersten Start, danach merkt er sich den letzten
+start_muenzen = 100      # Münzen zu Beginn und nach jeder Pleite
+max_einsatz = 5          # Einsatz für einen Volltreffer (ein Klaps setzt 1 Münze)
+
 [assets]
 idle_video = "videos/idle_loop.mp4"
 ready_overlay_video = "videos/ready_overlay.mp4"
@@ -47,3 +54,4 @@ screen_off_command = ""        # optional, z.B. "xset dpms force off"; leer = nu
 screen_on_command = ""         # optional, z.B. "xset dpms force on"
 
 # highscore_file = "data/highscore.json"
+# slot_file = "data/slot.json"

@@ -17,6 +17,7 @@ from .config import Config, load_config
 from .game import Game, State
 from .highscores import Highscores
 from .mqtt_bridge import Befehl, parse_command
+from .slot import Slot
 from .protocol import (CalAbort, CalBegin, CalDone, CalHit, CalReject, CalRest, Connection,
                        DeviceMessage, DeviceReady, Hit, SensorConfig, SwitchState, sensor_hint, sensor_status)
 
@@ -118,7 +119,9 @@ def run(cfg: Config, use_serial: bool = True, max_frames: int | None = None,
     highscores = Highscores(cfg.highscore_file, cfg.game.highscore_count)
     if cfg.game.monthly_reset and highscores.new_month():
         highscores.reset()
-    game = Game(cfg.game, highscores)
+    slot = Slot(cfg.slot_file or cfg.highscore_file.with_name("slot.json"),
+                cfg.slot.start_muenzen, cfg.slot.max_einsatz, cfg.slot.start_modus)
+    game = Game(cfg.game, highscores, slot)
     name_asked: str | None = None       # Eintrag, für den Ted gerade nach dem Namen fragt
     next_month_check = time.monotonic() + 60
     a = cfg.assets
@@ -137,6 +140,12 @@ def run(cfg: Config, use_serial: bool = True, max_frames: int | None = None,
 
     def on_accepted(wucht=None, peak_mg=None) -> None:
         nonlocal name_asked
+        if game.dreh is not None:
+            name_asked = None
+            bridge.publish_slot(game.dreh.as_dict())
+            log.info("Slot: %s, Einsatz %d, Gewinn %d, Münzen %d", " ".join(game.dreh.symbole),
+                     game.dreh.einsatz, game.dreh.gewinn, game.dreh.muenzen)
+            return
         ask = wants_name(cfg, game)
         name_asked = game.entry_id if ask else None
         bridge.publish_hit(game.score, game.rank, game.is_record, wucht, peak_mg,
@@ -180,6 +189,8 @@ def run(cfg: Config, use_serial: bool = True, max_frames: int | None = None,
                         game.on_hit(random.randint(100, cfg.game.max_score), now)
                     elif pygame.K_1 <= event.key <= pygame.K_9:
                         game.on_hit((event.key - pygame.K_0) * 111, now)
+                    elif event.key == pygame.K_s:          # Slotmaschine an / aus
+                        slot.set_modus("boxen" if slot.aktiv else "slot")
                     elif event.key == pygame.K_TAB:        # Scoreboard umschalten
                         game.on_switch(not game.scoreboard_switch, now)
                     elif event.key == pygame.K_k:          # Kalibrierung starten / abbrechen
@@ -268,6 +279,11 @@ def run(cfg: Config, use_serial: bool = True, max_frames: int | None = None,
                         link.send("x")
                 elif command == "highscores_reset":
                     reset_highscores()
+                elif command in ("slot_an", "slot_aus", "slot"):
+                    an = {"slot_an": True, "slot_aus": False}.get(command, not slot.aktiv)
+                    slot.set_modus("slot" if an else "boxen")
+                elif command == "muenzen_auffuellen":
+                    slot.auffuellen()
                 elif command == "highscores":
                     bridge.publish_highscores(highscores.as_dict())
                 elif command == "name":
@@ -329,7 +345,7 @@ def run(cfg: Config, use_serial: bool = True, max_frames: int | None = None,
                         "unbekannt" if sensor_ok is None else "ok" if sensor_ok else "fehlt"),
                 hinweis=hint if connected and sensor_ok is False else "",
                 bag={True: "unten", False: "oben"}.get(cal.bag_down, "unbekannt"),
-                kalibrierung=cal.active)
+                kalibrierung=cal.active, modus=slot.modus, muenzen=slot.muenzen)
 
             if not screen_on:
                 screen.fill((0, 0, 0))
@@ -354,7 +370,10 @@ def run(cfg: Config, use_serial: bool = True, max_frames: int | None = None,
                                        sensor_missing=connected and sensor_ok is False,
                                        sensor_hint=hint,
                                        sensor_found=connected and sensor_ok is True
-                                       and now - sensor_since < 30.0)
+                                       and now - sensor_since < 30.0,
+                                       slot_muenzen=slot.muenzen if slot.aktiv else None)
+            elif game.state in (State.COUNTING, State.RESULT) and game.dreh is not None:
+                renderer.draw_slot(screen, game, now)
             elif game.state in (State.COUNTING, State.RESULT):
                 entry = highscores.entry(game.entry_id)
                 if entry and entry["name"]:

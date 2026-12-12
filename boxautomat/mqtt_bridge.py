@@ -31,9 +31,12 @@ from .config import MqttConfig
 log = logging.getLogger(__name__)
 
 COMMANDS = ("scoreboard_an", "scoreboard_aus", "scoreboard", "bildschirm_an", "bildschirm_aus",
-            "kalibrieren", "kalibrieren_abbrechen", "highscores_reset", "highscores", "name")
+            "kalibrieren", "kalibrieren_abbrechen", "highscores_reset", "highscores", "name",
+            "slot_an", "slot_aus", "slot", "muenzen_auffuellen")
 ALIASES = {"reset": "highscores_reset", "bestenliste_leeren": "highscores_reset",
-           "highscore_reset": "highscores_reset"}
+           "highscore_reset": "highscores_reset",
+           "slotmaschine": "slot_an", "modus_slot": "slot_an", "boxen": "slot_aus",
+           "modus_boxen": "slot_aus", "modus": "slot", "auffuellen": "muenzen_auffuellen"}
 
 
 @dataclass(frozen=True)
@@ -103,6 +106,9 @@ class NullBridge:
         pass
 
     def publish_highscores(self, liste: dict[str, Any]) -> None:
+        pass
+
+    def publish_slot(self, dreh: dict[str, Any]) -> None:
         pass
 
 
@@ -193,6 +199,11 @@ class MqttBridge(NullBridge):
         """Bestenliste mit Namen für Ted (retained, wird nach Neuverbindung wiederholt)."""
         self._last_highscores = json.dumps(liste, ensure_ascii=False)
         self._publish("highscores", self._last_highscores, retain=True)
+
+    def publish_slot(self, dreh: dict[str, Any]) -> None:
+        """Ergebnis eines Slot-Drehs (wie hit, nur im Slot-Modus)."""
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        self._publish("slot", json.dumps({**dreh, "zeit": now}, ensure_ascii=False))
 
     def publish_state(self, state: str, screen_on: bool, **mehr: Any) -> None:
         """Meldet den Stand, wenn er sich geändert hat. mehr: z. B. sensor="ok", bag="unten"."""
