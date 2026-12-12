@@ -373,7 +373,7 @@ class Renderer:
             if status[1] == GREEN or int(now * 2) % 2 == 0:
                 pygame.draw.circle(screen, status[1], (int(r.left - 2 * u), int(cy)), int(1.1 * u))
 
-    def draw_result(self, screen, game: Game, best: int, now: float) -> None:
+    def draw_result(self, screen, game: Game, best: int, now: float, name_line: str = "") -> None:
         u = self.u
         dt = self._tick(now)
         value = game.displayed_score(now)
@@ -408,6 +408,8 @@ class Renderer:
 
         title = self.text(self.f_big, "POWER", gradient=FIRE, outline=self._ol(self.f_big))
         self._put(screen, title, cx, self.h * 0.1)
+        if name_line and not counting:
+            self._put(screen, self.text(self.f_small, name_line, CYAN, outline=2), cx, self.h * 0.185)
 
         self._draw_led_panel(screen, value, cx + shake_x, cy + shake_y)
 
@@ -553,7 +555,8 @@ class Renderer:
         pygame.draw.rect(self._fx, (*CYAN, 255), panel, width=max(2, int(0.3 * u)),
                          border_radius=int(1.5 * u))
 
-        cols = (panel.left + pw * 0.17, panel.left + pw * 0.5, panel.left + pw * 0.81)
+        cols = (panel.left + pw * 0.1, panel.left + pw * 0.3, panel.left + pw * 0.57,
+                panel.left + pw * 0.85)
         header_y = 24.5 * u
         n = highscores.size
         row_h = min(6.6 * u, 64 * u / max(n, 1))
@@ -564,7 +567,7 @@ class Renderer:
                              (panel.left + u, hy - row_h / 2, panel.width - 2 * u, row_h))
         screen.blit(self._fx, panel, panel)
 
-        for x, label in zip(cols, ("RANK", "SCORE", "DATE")):
+        for x, label in zip(cols, ("RANK", "SCORE", "NAME", "DATE")):
             self._put(screen, self.text(self.f_tiny, label, GREY), x, header_y)
 
         entries = highscores.entries or []
@@ -586,11 +589,14 @@ class Renderer:
             e = entries[i] if i < len(entries) else None
             score = str(e["score"]).rjust(self.digits, "!") if e else "-" * self.digits
             date = e["date"] if e else "--.--.----"
+            name = e.get("name", "") if e else ""      # ArcadeClassic hat keinen Strich: leer lassen
             rank = self.text(self.f_small, _ordinal(i + 1), color, gradient=grad, outline=2)
             self._put(screen, rank, cols[0] + dx, y)
             self._put(screen, self.text(self.f_seg, score, color, aa=True), cols[1] + dx, y)
             dim = tuple(int(c * 0.75) for c in color)
-            self._put(screen, self.text(self.f_seg_small, date, dim, aa=True), cols[2] + dx, y)
+            if name:
+                self._put(screen, self.text(self.f_small, name, color, outline=2), cols[2] + dx, y)
+            self._put(screen, self.text(self.f_seg_small, date, dim, aa=True), cols[3] + dx, y)
 
             if highlight == i + 1:      # Pfeile neben dem frischen Eintrag
                 ax = panel.left + 2.2 * u + dx + math.sin(now * 8) * 0.6 * u

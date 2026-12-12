@@ -1,8 +1,9 @@
 import json
+from datetime import date
 
 from boxautomat.config import GameConfig
 from boxautomat.game import Game, State
-from boxautomat.highscores import Highscores
+from boxautomat.highscores import Highscores, clean_name
 
 
 def make_game(tmp_path, **kw):
@@ -94,3 +95,32 @@ def test_corrupt_highscore_file(tmp_path):
     p = tmp_path / "hs.json"
     p.write_text("{kaputt")
     assert Highscores(p).entries == []
+
+
+def test_namen_und_neues_format(tmp_path):
+    p = tmp_path / "hs.json"
+    hs = Highscores(p, 3, today=date(2026, 12, 12))
+    assert hs.add(500) == 1
+    eintrag = hs.last_id
+    assert hs.set_name(eintrag, "  ölli! ") and hs.entry(eintrag)["name"] == "OELLI"
+    assert hs.set_name("gibts-nicht", "X") is None and hs.set_name(eintrag, "!!!") is None
+    hs2 = Highscores(p, 3, today=date(2026, 12, 20))
+    assert hs2.entries[0]["name"] == "OELLI" and not hs2.new_month(date(2026, 12, 31))
+    assert hs2.as_dict()["eintraege"][0] == {"platz": 1, "punkte": 500, "name": "OELLI",
+                                            "datum": hs2.entries[0]["date"], "id": eintrag}
+    assert clean_name("Sebastian-Maximilian") == "SEBASTIANM"
+
+
+def test_monatswechsel_archiviert(tmp_path):
+    p = tmp_path / "hs.json"
+    hs = Highscores(p, 3, today=date(2026, 11, 30))
+    hs.add(700)
+    hs = Highscores(p, 3, today=date(2026, 12, 1))
+    assert hs.month == "2026-11" and hs.new_month(date(2026, 12, 1))
+    hs.reset(date(2026, 12, 1))
+    hs.add(300)
+    hs.reset(date(2026, 12, 1))          # zweiter Reset im selben Archiv-Monat überschreibt nichts
+    archiv = sorted((tmp_path / "highscore_archiv").glob("*.json"))
+    assert [a.name.startswith(("2026-11", "2026-12")) for a in archiv] == [True, True]
+    assert json.loads((tmp_path / "highscore_archiv" / "2026-11.json").read_text())["eintraege"][0]["score"] == 700
+    assert Highscores(p, 3).entries == [] and Highscores(p, 3).month == "2026-12"

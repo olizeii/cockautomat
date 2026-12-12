@@ -9,12 +9,14 @@ import shlex
 import subprocess
 import sys
 import time
+from datetime import date
 from logging.handlers import RotatingFileHandler
 
 from .calibration import Calibration, demo_events
 from .config import Config, load_config
 from .game import Game, State
 from .highscores import Highscores
+from .mqtt_bridge import Befehl, parse_command
 from .protocol import (CalAbort, CalBegin, CalDone, CalHit, CalReject, CalRest, Connection,
                        DeviceMessage, DeviceReady, Hit, SensorConfig, SwitchState, sensor_hint, sensor_status)
 
@@ -87,6 +89,14 @@ def run_screen_command(command: str) -> None:
         log.warning("Bildschirm-Befehl %r fehlgeschlagen: %s", command, e)
 
 
+def wants_name(cfg: Config, game: Game) -> bool:
+    """Soll Ted nach dem Namen fragen? Nur für einen frischen Eintrag in der Bestenliste."""
+    mode = cfg.game.ask_name
+    if not game.entry_id or mode == "nie":
+        return False
+    return game.is_record if mode == "rekord" else game.rank is not None
+
+
 def run(cfg: Config, use_serial: bool = True, max_frames: int | None = None,
         sim_hits: list[tuple[int, int]] | None = None, sim_calibration: bool = False,
         sim_events: list | None = None, bridge=None,
@@ -106,7 +116,11 @@ def run(cfg: Config, use_serial: bool = True, max_frames: int | None = None,
     clock = pygame.time.Clock()
 
     highscores = Highscores(cfg.highscore_file, cfg.game.highscore_count)
+    if cfg.game.monthly_reset and highscores.new_month():
+        highscores.reset()
     game = Game(cfg.game, highscores)
+    name_asked: str | None = None       # Eintrag, für den Ted gerade nach dem Namen fragt
+    next_month_check = time.monotonic() + 60
     a = cfg.assets
     fit = cfg.display.video_fit
     video = VideoPlayer(a.path(a.idle_video), size, fit)
@@ -119,6 +133,22 @@ def run(cfg: Config, use_serial: bool = True, max_frames: int | None = None,
     link.start()
     bridge = bridge or make_bridge(cfg.mqtt)
     bridge.start()
+    bridge.publish_highscores(highscores.as_dict())
+
+    def on_accepted(wucht=None, peak_mg=None) -> None:
+        nonlocal name_asked
+        ask = wants_name(cfg, game)
+        name_asked = game.entry_id if ask else None
+        bridge.publish_hit(game.score, game.rank, game.is_record, wucht, peak_mg,
+                           entry_id=game.entry_id, name_gesucht=ask)
+        if game.rank is not None:
+            bridge.publish_highscores(highscores.as_dict())
+
+    def reset_highscores() -> None:
+        nonlocal name_asked
+        highscores.reset()
+        game.entry_id, game.rank, name_asked = None, None, None
+        bridge.publish_highscores(highscores.as_dict())
     screen_on = True
     sim_commands = sorted(sim_commands or [])
     connected = False
@@ -176,7 +206,7 @@ def run(cfg: Config, use_serial: bool = True, max_frames: int | None = None,
                         cal.dismiss()
                     accepted = game.on_hit(ev.score, now)
                     if accepted:
-                        bridge.publish_hit(game.score, game.rank, game.is_record, ev.wucht, ev.peak_mg)
+                        on_accepted(ev.wucht, ev.peak_mg)
                     log.info("Schlag: %d Punkte (Wucht %s, Peak %s mg%s)%s", ev.score, ev.wucht,
                              ev.peak_mg, ", übersteuert" if ev.clipped else "",
                              "" if accepted else " – ignoriert")
@@ -208,15 +238,18 @@ def run(cfg: Config, use_serial: bool = True, max_frames: int | None = None,
 
             while sim_hits and frame >= sim_hits[0][0]:
                 if game.on_hit(sim_hits.pop(0)[1], now):
-                    bridge.publish_hit(game.score, game.rank, game.is_record)
+                    on_accepted()
 
             # ---- Befehle von Ted (MQTT) ---------------------------------------
             commands = bridge.poll()
             while sim_commands and frame >= sim_commands[0][0]:
                 commands.append(sim_commands.pop(0)[1])
             want_screen = screen_on
-            for command in commands:
-                log.info("MQTT-Befehl: %s", command)
+            for befehl in commands:
+                if isinstance(befehl, str):         # Tests geben Befehle als Text
+                    befehl = parse_command(befehl) or Befehl(befehl)
+                command = befehl.aktion
+                log.info("MQTT-Befehl: %s", befehl)
                 if command == "scoreboard_an":
                     game.on_switch(True, now)
                 elif command == "scoreboard_aus":
@@ -233,6 +266,20 @@ def run(cfg: Config, use_serial: bool = True, max_frames: int | None = None,
                 elif command == "kalibrieren_abbrechen":
                     if cal.active:
                         link.send("x")
+                elif command == "highscores_reset":
+                    reset_highscores()
+                elif command == "highscores":
+                    bridge.publish_highscores(highscores.as_dict())
+                elif command == "name":
+                    entry_id = befehl.id or name_asked or game.entry_id
+                    if highscores.set_name(entry_id, befehl.name):
+                        log.info("Name für Platz %s: %s", highscores.rank_of(entry_id),
+                                 highscores.entry(entry_id)["name"])
+                        if entry_id == name_asked:
+                            name_asked = None
+                        bridge.publish_highscores(highscores.as_dict())
+                    else:
+                        log.warning("Name %r: Eintrag %r nicht in der Bestenliste", befehl.name, entry_id)
             if game.state == State.COUNTING and not screen_on:
                 want_screen = True      # wer zuschlägt, will sein Ergebnis sehen
             if want_screen != screen_on:
@@ -240,6 +287,13 @@ def run(cfg: Config, use_serial: bool = True, max_frames: int | None = None,
                 run_screen_command(cfg.mqtt.screen_on_command if screen_on else cfg.mqtt.screen_off_command)
 
             game.update(now)
+
+            # ---- Monatswechsel: nur im Leerlauf, damit kein Ergebnis verschwindet ----
+            if now >= next_month_check:
+                next_month_check = now + 60
+                if (cfg.game.monthly_reset and game.state == State.IDLE
+                        and highscores.new_month(date.today())):
+                    reset_highscores()
 
             # ---- Zustandswechsel ---------------------------------------------
             if game.state != prev_state:
@@ -302,7 +356,14 @@ def run(cfg: Config, use_serial: bool = True, max_frames: int | None = None,
                                        sensor_found=connected and sensor_ok is True
                                        and now - sensor_since < 30.0)
             elif game.state in (State.COUNTING, State.RESULT):
-                renderer.draw_result(screen, game, highscores.best, now)
+                entry = highscores.entry(game.entry_id)
+                if entry and entry["name"]:
+                    name_line = entry["name"]
+                elif name_asked and name_asked == game.entry_id and cfg.mqtt.enabled:
+                    name_line = "TED FRAGT WER DU BIST"
+                else:
+                    name_line = ""
+                renderer.draw_result(screen, game, highscores.best, now, name_line)
             else:
                 renderer.draw_scoreboard(screen, highscores, now, game.state_since,
                                          highlight=game.rank if game.score else None)

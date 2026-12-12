@@ -31,7 +31,8 @@ boxautomat/                  Python-App
   protocol.py                Parser für die Zeilen vom Arduino
   video.py                   Video-Loop & transparentes Overlay (OpenCV)
   ui.py                      Zeichnen von Score, Balken, Scoreboard
-  highscores.py              Top-10 als JSON (absturzsicher gespeichert)
+  highscores.py              Top-10 mit Namen als JSON (absturzsicher gespeichert, Monatsarchiv)
+  mqtt_bridge.py             Verbindung zu Ted über MQTT
 assets/                      Videos, Schriften, Icon
 tests/                       pytest – läuft auch ohne Bildschirm und Arduino
 config.example.toml          alle Einstellungen
@@ -184,19 +185,32 @@ Danach `./install.sh` noch einmal ausführen (installiert `paho-mqtt`) und den A
 | Topic | Richtung | Inhalt |
 | --- | --- | --- |
 | `ted/boxautomat/status` | Automat → Ted | `online` / `offline` (retained, Last Will) |
-| `ted/boxautomat/hit` | Automat → Ted | `{"punkte": 640, "rang": 2, "rekord": false, "wucht": 1234, "peak_mg": 8800, "zeit": "…"}` pro gewertetem Schlag |
+| `ted/boxautomat/hit` | Automat → Ted | `{"punkte": 640, "rang": 2, "rekord": false, "wucht": 1234, "peak_mg": 8800, "zeit": "…", "id": "1765560000-1", "name_gesucht": true}` pro gewertetem Schlag |
 | `ted/boxautomat/state` | Automat → Ted | `{"zustand": "idle", "bildschirm": true}` (retained); Zustand `idle`, `counting`, `result`, `scoreboard` |
-| `ted/boxautomat/cmd` | Ted → Automat | `scoreboard_an`, `scoreboard_aus`, `scoreboard` (umschalten), `bildschirm_an`, `bildschirm_aus` |
+| `ted/boxautomat/highscores` | Automat → Ted | `{"monat": "2026-12", "eintraege": [{"platz": 1, "punkte": 912, "name": "OLLI", "datum": "12.12.2026", "id": "…"}]}` (retained, nach jeder Änderung) |
+| `ted/boxautomat/cmd` | Ted → Automat | `scoreboard_an`, `scoreboard_aus`, `scoreboard` (umschalten), `bildschirm_an`, `bildschirm_aus`, `kalibrieren`, `kalibrieren_abbrechen`, `highscores_reset` (auch `reset`), `highscores` (Liste neu senden), `{"aktion": "name", "name": "Olli", "id": "…"}` |
 
 Befehle gehen als Text oder als JSON (`{"aktion": "scoreboard_an"}`). `bildschirm_aus` zeigt ein schwarzes Bild; mit
 `screen_off_command` / `screen_on_command` (z. B. `xset dpms force off`) schaltet zusätzlich der Monitor ab. Ein
 Schlag weckt den Bildschirm von selbst wieder. Testschläge per Tastatur werden nicht gemeldet.
+
+**Bestenliste mit Namen:** Kommt ein Schlag in die Top 10, steht in der Meldung `name_gesucht: true` und die `id`
+des Eintrags. Ted fragt dann „Wer bist du?“ und schickt den Namen zurück (`{"aktion": "name", "name": "Olli"}`, ohne
+`id` gilt er für den letzten Schlag). Der Name steht danach im Scoreboard und in `ted/boxautomat/highscores`.
+Wann gefragt wird, stellt `ask_name` unter `[game]` ein: `"top10"` (Standard), `"rekord"` oder `"nie"`. Namen werden
+in Großbuchstaben ohne Umlaute gespeichert (Ä → AE), höchstens 10 Zeichen, weil die Arcade-Schrift nur A–Z und 0–9 kann.
+
+**Zurücksetzen:** `highscores_reset` leert die Bestenliste (beim Stream Deck: Boxautomat-Seite, lang drücken). Mit
+`monthly_reset = true` (Standard) passiert das am Monatsersten von selbst, im Leerlauf und spätestens eine Minute
+nach Mitternacht. Die alte Liste geht nie verloren, sie landet in `data/highscore_archiv/<monat>.json`.
 
 Ausprobieren vom PC aus:
 
 ```bash
 mosquitto_sub -h 10.0.0.98 -u mqtt-module -P '…' -t 'ted/boxautomat/#' -v
 mosquitto_pub -h 10.0.0.98 -u mqtt-module -P '…' -t ted/boxautomat/cmd -m scoreboard_an
+mosquitto_pub -h 10.0.0.98 -u mqtt-module -P '…' -t ted/boxautomat/cmd -m highscores_reset
+mosquitto_pub -h 10.0.0.98 -u mqtt-module -P '…' -t ted/boxautomat/cmd -m '{"aktion": "name", "name": "Olli"}'
 ```
 
 ## 6. Fehlersuche

@@ -30,6 +30,7 @@ class Game:
         self.last_hit = -math.inf
         self.rank: int | None = None
         self.is_record = False
+        self.entry_id: str | None = None    # Eintrag in der Bestenliste (für den Namen)
         self.scoreboard_switch = False
         # wird True gesetzt, wenn die GUI beim Zurück-in-IDLE das Ready-Overlay starten soll
         self.just_returned_to_idle = False
@@ -48,6 +49,7 @@ class Game:
         self.score = score
         self.is_record = score > self.highscores.best
         self.rank = self.highscores.add(score)
+        self.entry_id = self.highscores.last_id
         self._enter(State.COUNTING, now)
         return True
 

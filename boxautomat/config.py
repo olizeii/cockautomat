@@ -42,6 +42,8 @@ class GameConfig:
     max_score: int = 999
     play_ready_overlay: bool = True # nach dem Ergebnis "Ready"-Overlay über dem Loop
     highscore_count: int = 10
+    monthly_reset: bool = True      # Bestenliste am Monatsersten leeren (alte kommt ins Archiv)
+    ask_name: str = "top10"         # Ted fragt nach dem Namen: "top10" | "rekord" | "nie"
 
 
 @dataclass
