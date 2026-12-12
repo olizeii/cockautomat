@@ -9,7 +9,7 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 
 from boxautomat.app import run  # noqa: E402
 from boxautomat.config import Config, MqttConfig, load_config  # noqa: E402
-from boxautomat.mqtt_bridge import MqttBridge, NullBridge, hit_payload, make_bridge, parse_command  # noqa: E402
+from boxautomat.mqtt_bridge import Befehl, MqttBridge, NullBridge, hit_payload, make_bridge, parse_command  # noqa: E402
 
 
 class FakeClient:
@@ -48,10 +48,13 @@ class FakeClient:
 
 
 def test_parse_command():
-    assert parse_command(b"scoreboard_an") == "scoreboard_an"
-    assert parse_command("  Bildschirm aus\n") == "bildschirm_aus"
-    assert parse_command(b'{"aktion": "scoreboard"}') == "scoreboard"
-    for unsinn in (b"", b"rm -rf", b"{kaputt", b'["scoreboard"]', b"\xff\xfe"):
+    assert parse_command(b"scoreboard_an") == Befehl("scoreboard_an")
+    assert parse_command("  Bildschirm aus\n") == Befehl("bildschirm_aus")
+    assert parse_command(b'{"aktion": "scoreboard"}') == Befehl("scoreboard")
+    assert parse_command(b"reset") == Befehl("highscores_reset")
+    assert parse_command('{"aktion": "name", "name": "Jürgen", "id": "17-1"}') == Befehl("name", "Jürgen", "17-1")
+    assert parse_command('{"aktion": "name"}') is None          # Name fehlt
+    for unsinn in (b"", b"rm -rf", b"{kaputt", b'["scoreboard"]', b"\xff\xfe", b"name"):
         assert parse_command(unsinn) is None
 
 
@@ -59,7 +62,7 @@ def test_hit_payload():
     zeit = datetime(2026, 12, 6, 18, 0, tzinfo=timezone.utc)
     assert hit_payload(640, 2, False, 1234, 8800, zeit) == {
         "punkte": 640, "rang": 2, "rekord": False, "wucht": 1234, "peak_mg": 8800,
-        "zeit": "2026-12-06T18:00:00+00:00"}
+        "zeit": "2026-12-06T18:00:00+00:00", "id": None, "name_gesucht": False}
 
 
 def test_bridge_meldet_und_empfaengt():
@@ -84,7 +87,13 @@ def test_bridge_meldet_und_empfaengt():
 
     bridge._on_message(client, None, SimpleNamespace(payload=b"scoreboard_an"))
     bridge._on_message(client, None, SimpleNamespace(payload=b"quatsch"))
-    assert bridge.poll() == ["scoreboard_an"] and bridge.poll() == []
+    assert bridge.poll() == [Befehl("scoreboard_an")] and bridge.poll() == []
+
+    bridge.publish_highscores({"monat": "2026-12", "eintraege": [{"platz": 1, "punkte": 640, "name": "JÜRGEN"}]})
+    topic, payload, retain = client.published[-1]
+    assert topic == "ted/boxautomat/highscores" and retain and "JÜRGEN" in payload
+    bridge._on_connect(client, None, None, SimpleNamespace(is_failure=False))   # nach Neuverbindung wieder da
+    assert client.published[-1][0] == "ted/boxautomat/highscores"
     bridge.stop()
     assert client.published[-1] == ("ted/boxautomat/status", "offline", True)
 
@@ -110,10 +119,14 @@ def test_config_mqtt(tmp_path, monkeypatch):
 
 class Recorder(NullBridge):
     def __init__(self):
-        self.hits, self.states = [], []
+        self.hits, self.states, self.listen = [], [], []
 
-    def publish_hit(self, score, rank, is_record, wucht=None, peak_mg=None):
+    def publish_hit(self, score, rank, is_record, wucht=None, peak_mg=None, entry_id=None, name_gesucht=False):
         self.hits.append((score, rank, is_record))
+        self.name_gesucht = name_gesucht
+
+    def publish_highscores(self, liste):
+        self.listen.append(liste)
 
     def publish_state(self, state, screen_on, **mehr):
         self.mehr = mehr
@@ -150,5 +163,27 @@ def test_stand_mit_sensor_und_kalibrierbefehl():
     bridge.publish_state("idle", True, sensor="ok", hinweis="", bag="unten", kalibrierung=False)
     stand = [json.loads(p[1]) for p in client.published if p[0] == "ted/boxautomat/state"]
     assert [s["sensor"] for s in stand] == ["fehlt", "ok"] and stand[0]["hinweis"].startswith("SCL")
-    assert parse_command("kalibrieren") == "kalibrieren"
-    assert parse_command('{"aktion": "Kalibrieren abbrechen"}') == "kalibrieren_abbrechen"
+    assert parse_command("kalibrieren") == Befehl("kalibrieren")
+    assert parse_command('{"aktion": "Kalibrieren abbrechen"}') == Befehl("kalibrieren_abbrechen")
+
+
+def test_app_name_und_reset(tmp_path):
+    """Schlag → Ted fragt nach dem Namen → Name kommt → Reset leert die Liste, die alte landet im Archiv."""
+    cfg = Config()
+    cfg.display.mode = "windowed"
+    cfg.display.width, cfg.display.height = 640, 480
+    cfg.display.fps = 1000
+    cfg.mqtt.enabled = True                 # damit "TED FRAGT WER DU BIST" gezeichnet wird
+    cfg.game.count_up_time = 0.05
+    cfg.game.result_hold_time = 0.05
+    cfg.game.min_hit_interval = 0.0
+    cfg.highscore_file = tmp_path / "hs.json"
+    rec = Recorder()
+    run(cfg, use_serial=False, max_frames=300, bridge=rec, sim_hits=[(5, 640)],
+        sim_commands=[(60, Befehl("name", "Jürgen")), (150, "highscores"), (200, "reset")])
+    assert rec.hits == [(640, 1, True)] and rec.name_gesucht is True
+    mit_name = [liste for liste in rec.listen if liste["eintraege"]]
+    assert mit_name[-1]["eintraege"][0]["name"] == "JUERGEN"
+    assert rec.listen[-1]["eintraege"] == []
+    archiv = list((tmp_path / "highscore_archiv").glob("*.json"))
+    assert len(archiv) == 1 and "JUERGEN" in archiv[0].read_text(encoding="utf-8")

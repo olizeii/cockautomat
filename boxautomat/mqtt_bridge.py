@@ -6,10 +6,15 @@ Brücke abgeschaltet, läuft der Boxautomat ganz normal weiter.
 
 Topics (Präfix einstellbar, Standard "ted/boxautomat"):
     <präfix>/status   "online" / "offline" (retained, Last Will)
-    <präfix>/hit      {"punkte": 640, "rang": 2, "rekord": false, "wucht": 1234, "peak_mg": 8800, "zeit": "..."}
+    <präfix>/hit      {"punkte": 640, "rang": 2, "rekord": false, "wucht": 1234, "peak_mg": 8800, "zeit": "...",
+                       "id": "1765560000-1", "name_gesucht": true}
     <präfix>/state    {"zustand": "idle", "bildschirm": true} (retained)
-    <präfix>/cmd      scoreboard_an | scoreboard_aus | scoreboard | bildschirm_an | bildschirm_aus
-                      (als Text oder als JSON {"aktion": "..."})
+    <präfix>/highscores {"monat": "2026-12", "eintraege": [{"platz": 1, "punkte": 640, "name": "OLLI", ...}]}
+                      (retained, nach jeder Änderung)
+    <präfix>/cmd      scoreboard_an | scoreboard_aus | scoreboard | bildschirm_an | bildschirm_aus |
+                      kalibrieren | kalibrieren_abbrechen | highscores_reset | highscores
+                      (als Text oder als JSON {"aktion": "..."}),
+                      Name eintragen: {"aktion": "name", "name": "Olli", "id": "..."} (ohne id: letzter Schlag)
 """
 from __future__ import annotations
 
@@ -17,6 +22,7 @@ import json
 import logging
 import queue
 import socket
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
@@ -25,10 +31,20 @@ from .config import MqttConfig
 log = logging.getLogger(__name__)
 
 COMMANDS = ("scoreboard_an", "scoreboard_aus", "scoreboard", "bildschirm_an", "bildschirm_aus",
-            "kalibrieren", "kalibrieren_abbrechen")
+            "kalibrieren", "kalibrieren_abbrechen", "highscores_reset", "highscores", "name")
+ALIASES = {"reset": "highscores_reset", "bestenliste_leeren": "highscores_reset",
+           "highscore_reset": "highscores_reset"}
 
 
-def parse_command(payload: bytes | str) -> str | None:
+@dataclass(frozen=True)
+class Befehl:
+    """Ein Befehl von Ted. Nur "name" nutzt name und id."""
+    aktion: str
+    name: str = ""
+    id: str = ""
+
+
+def parse_command(payload: bytes | str) -> Befehl | None:
     """Liest einen Befehl aus Text oder JSON. Unbekanntes ergibt None."""
     if isinstance(payload, bytes):
         try:
@@ -36,21 +52,34 @@ def parse_command(payload: bytes | str) -> str | None:
         except UnicodeDecodeError:
             return None
     text = payload.strip()
+    data: dict = {}
     if text.startswith("{"):
         try:
             data = json.loads(text)
         except json.JSONDecodeError:
             return None
-        text = str(data.get("aktion", "")) if isinstance(data, dict) else ""
+        if not isinstance(data, dict):
+            return None
+        text = str(data.get("aktion", ""))
     text = text.strip().lower().replace(" ", "_").replace("-", "_")
-    return text if text in COMMANDS else None
+    text = ALIASES.get(text, text)
+    if text not in COMMANDS:
+        return None
+    if text == "name":
+        name = str(data.get("name") or "").strip()
+        if not name:
+            return None
+        return Befehl("name", name=name[:40], id=str(data.get("id") or ""))
+    return Befehl(text)
 
 
 def hit_payload(score: int, rank: int | None, is_record: bool, wucht: int | None = None,
-                peak_mg: int | None = None, now: datetime | None = None) -> dict[str, Any]:
+                peak_mg: int | None = None, now: datetime | None = None,
+                entry_id: str | None = None, name_gesucht: bool = False) -> dict[str, Any]:
     now = now or datetime.now(timezone.utc)
     return {"punkte": int(score), "rang": rank, "rekord": bool(is_record), "wucht": wucht,
-            "peak_mg": peak_mg, "zeit": now.isoformat(timespec="seconds")}
+            "peak_mg": peak_mg, "zeit": now.isoformat(timespec="seconds"),
+            "id": entry_id, "name_gesucht": bool(name_gesucht)}
 
 
 class NullBridge:
@@ -62,14 +91,18 @@ class NullBridge:
     def stop(self) -> None:
         pass
 
-    def poll(self) -> list[str]:
+    def poll(self) -> list[Befehl]:
         return []
 
     def publish_hit(self, score: int, rank: int | None, is_record: bool,
-                    wucht: int | None = None, peak_mg: int | None = None) -> None:
+                    wucht: int | None = None, peak_mg: int | None = None,
+                    entry_id: str | None = None, name_gesucht: bool = False) -> None:
         pass
 
     def publish_state(self, state: str, screen_on: bool, **mehr: Any) -> None:
+        pass
+
+    def publish_highscores(self, liste: dict[str, Any]) -> None:
         pass
 
 
@@ -78,8 +111,9 @@ class MqttBridge(NullBridge):
         self.cfg = cfg
         self.prefix = cfg.topic_prefix.strip("/")
         self._client = client          # in Tests ein Fake, sonst legt start() einen paho-Client an
-        self._commands: queue.Queue[str] = queue.Queue()
+        self._commands: queue.Queue[Befehl] = queue.Queue()
         self._last_state: dict[str, Any] | None = None
+        self._last_highscores: str | None = None
 
     def topic(self, name: str) -> str:
         return f"{self.prefix}/{name}"
@@ -127,6 +161,8 @@ class MqttBridge(NullBridge):
         client.publish(self.topic("status"), "online", qos=1, retain=True)
         if self._last_state is not None:        # nach Neuverbindung den Stand wieder melden
             self._send_state(self._last_state)
+        if self._last_highscores is not None:
+            self._publish("highscores", self._last_highscores, retain=True)
 
     def _on_disconnect(self, client, userdata, flags, reason_code, properties=None) -> None:
         log.info("MQTT getrennt (%s) – verbinde neu", reason_code)
@@ -139,7 +175,7 @@ class MqttBridge(NullBridge):
             self._commands.put(command)
 
     # -- von der App benutzt -----------------------------------------------------
-    def poll(self) -> list[str]:
+    def poll(self) -> list[Befehl]:
         commands = []
         while True:
             try:
@@ -148,8 +184,15 @@ class MqttBridge(NullBridge):
                 return commands
 
     def publish_hit(self, score: int, rank: int | None, is_record: bool,
-                    wucht: int | None = None, peak_mg: int | None = None) -> None:
-        self._publish("hit", json.dumps(hit_payload(score, rank, is_record, wucht, peak_mg)))
+                    wucht: int | None = None, peak_mg: int | None = None,
+                    entry_id: str | None = None, name_gesucht: bool = False) -> None:
+        self._publish("hit", json.dumps(hit_payload(score, rank, is_record, wucht, peak_mg,
+                                                    entry_id=entry_id, name_gesucht=name_gesucht)))
+
+    def publish_highscores(self, liste: dict[str, Any]) -> None:
+        """Bestenliste mit Namen für Ted (retained, wird nach Neuverbindung wiederholt)."""
+        self._last_highscores = json.dumps(liste, ensure_ascii=False)
+        self._publish("highscores", self._last_highscores, retain=True)
 
     def publish_state(self, state: str, screen_on: bool, **mehr: Any) -> None:
         """Meldet den Stand, wenn er sich geändert hat. mehr: z. B. sensor="ok", bag="unten"."""

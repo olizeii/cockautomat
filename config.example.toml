@@ -26,6 +26,8 @@ min_hit_interval = 3.0   # Sekunden nach einem Schlag, in denen Nachschwingen ig
 max_score = 999
 play_ready_overlay = true      # "Ready Fight"-Overlay, wenn es zurück in den Loop geht
 highscore_count = 10
+monthly_reset = true     # Bestenliste am Monatsersten leeren (alte Liste: data/highscore_archiv/)
+ask_name = "top10"       # Ted fragt nach dem Namen: "top10" (neuer Platz), "rekord" oder "nie"
 
 [assets]
 idle_video = "videos/idle_loop.mp4"
