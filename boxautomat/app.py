@@ -108,6 +108,7 @@ def run(cfg: Config, use_serial: bool = True, max_frames: int | None = None,
     from .mqtt_bridge import make_bridge
 
     from .serial_link import NullLink, SerialLink
+    from .slot_ui import SlotUI
     from .ui import BG, Renderer
     from .video import OverlayPlayer, VideoPlayer
 
@@ -130,6 +131,9 @@ def run(cfg: Config, use_serial: bool = True, max_frames: int | None = None,
     overlay = OverlayPlayer(a.path(a.ready_overlay_video), size, a.overlay_chroma_tolerance, fit)
     renderer = Renderer(size, a.path(a.font_digital), a.path(a.font_arcade), cfg.game.max_score,
                         crt=cfg.display.crt_effect)
+    slot_ui = SlotUI(size, a.path("slot"))
+    if slot.aktiv:
+        video.paused = True
 
     link = (SerialLink(cfg.serial.port, cfg.serial.baudrate, cfg.serial.reconnect_interval)
             if use_serial else NullLink())
@@ -316,15 +320,16 @@ def run(cfg: Config, use_serial: bool = True, max_frames: int | None = None,
                 if game.state == State.COUNTING:
                     video.paused = True
                     overlay.finished = True
-                    if prev_state == State.IDLE:   # bei Schlag während Ergebnis: Standbild behalten
-                        # nur das Videobild einfrieren, ohne HUD-Texte
+                    if prev_state == State.IDLE and game.dreh is None:   # bei Schlag während Ergebnis: Standbild behalten
+                        # nur das Videobild einfrieren, ohne HUD-Texte (nicht im Slot-Modus)
                         screen.fill(BG)
                         video.draw(screen)
                         renderer.freeze(screen, cfg.game.result_background == "black")
                 elif game.state == State.IDLE:
-                    video.paused = False
-                    if game.just_returned_to_idle and cfg.game.play_ready_overlay:
-                        overlay.start()
+                    if not slot.aktiv:
+                        video.paused = False
+                        if game.just_returned_to_idle and cfg.game.play_ready_overlay:
+                            overlay.start()
                     game.just_returned_to_idle = False
                 log.debug("Zustand %s -> %s", prev_state.name, game.state.name)
                 prev_state = game.state
@@ -338,6 +343,7 @@ def run(cfg: Config, use_serial: bool = True, max_frames: int | None = None,
                 video.target_size = overlay.target_size = size
                 renderer = Renderer(size, a.path(a.font_digital), a.path(a.font_arcade),
                                     cfg.game.max_score, crt=cfg.display.crt_effect)
+                slot_ui = SlotUI(size, a.path("slot"))
 
             bridge.publish_state(
                 game.state.name.lower(), screen_on,
@@ -355,9 +361,27 @@ def run(cfg: Config, use_serial: bool = True, max_frames: int | None = None,
                     running = False
                 continue
 
+            in_slot_scene = False
             if cal.visible(now):
                 renderer.draw_calibration(screen, cal, now, link.connected_port)
+            elif game.state == State.SCOREBOARD:
+                renderer.draw_scoreboard(screen, highscores, now, game.state_since,
+                                         highlight=game.rank if game.score else None)
+            elif (game.state in (State.COUNTING, State.RESULT) and game.dreh is not None) or (
+                    game.state == State.IDLE and slot.aktiv):
+                in_slot_scene = True
+                video.paused = True
+                overlay.finished = True
+                slot_ui.draw(
+                    screen, slot, game, now,
+                    connected=connected or not use_serial,
+                    bag_up=connected and cal.bag_down is False,
+                    sensor_missing=connected and sensor_ok is False,
+                    sensor_hint=hint,
+                    sensor_found=connected and sensor_ok is True and now - sensor_since < 30.0,
+                )
             elif game.state == State.IDLE:
+                video.paused = False
                 video.update(dt)
                 overlay.update(dt)
                 if fit == "contain":
@@ -370,11 +394,8 @@ def run(cfg: Config, use_serial: bool = True, max_frames: int | None = None,
                                        sensor_missing=connected and sensor_ok is False,
                                        sensor_hint=hint,
                                        sensor_found=connected and sensor_ok is True
-                                       and now - sensor_since < 30.0,
-                                       slot_muenzen=slot.muenzen if slot.aktiv else None)
-            elif game.state in (State.COUNTING, State.RESULT) and game.dreh is not None:
-                renderer.draw_slot(screen, game, now)
-            elif game.state in (State.COUNTING, State.RESULT):
+                                       and now - sensor_since < 30.0)
+            else:
                 entry = highscores.entry(game.entry_id)
                 if entry and entry["name"]:
                     name_line = entry["name"]
@@ -383,11 +404,9 @@ def run(cfg: Config, use_serial: bool = True, max_frames: int | None = None,
                 else:
                     name_line = ""
                 renderer.draw_result(screen, game, highscores.best, now, name_line)
-            else:
-                renderer.draw_scoreboard(screen, highscores, now, game.state_since,
-                                         highlight=game.rank if game.score else None)
 
-            renderer.post(screen)
+            if not in_slot_scene:
+                renderer.post(screen)
             pygame.display.flip()
             frame += 1
             if max_frames is not None and frame >= max_frames:

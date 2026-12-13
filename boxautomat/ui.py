@@ -18,7 +18,6 @@ import pygame
 from .calibration import ABORT_SECONDS, DONE_SECONDS, LIVE_SECONDS, Calibration
 from .game import Game, State
 from .highscores import Highscores
-from .slot import WALZEN, Dreh, walzen_position
 
 log = logging.getLogger(__name__)
 
@@ -51,12 +50,6 @@ RATINGS = (
     (0.00, "STREICHELEINHEIT", ICE),
 )
 
-
-# Slotmaschine: Text unter den Walzen je nach Gewinn
-SLOT_ARTEN = {"JACKPOT": FIRE, "DREI GLEICHE": TOXIC, "ZWEI KIRSCHEN": ICE,
-              "EINSATZ ZURUECK": SILVER}
-REEL_BG = (244, 236, 214)       # Walzen aus cremefarbenem Papier wie früher
-REEL_RED = ((255, 150, 140), (255, 36, 24), (150, 0, 10))
 
 # Kalibrier-Bildschirm
 CAL_STEPS = (("REST", "RUHE"), ("LIGHT", "LEICHT"), ("HARD", "HART"))
@@ -140,12 +133,6 @@ class Renderer:
         self._confetti_acc = 0.0
         self._glow_key = None
         self._glow: pygame.Surface | None = None
-        self._font_arcade_path = font_arcade
-        self._sym: dict = {}            # (Symbol, Größe, verwischt) -> Bild
-        self._reel_shade: pygame.Surface | None = None
-        self._slot_id: float | None = None
-        self._slot_stopped: set[int] = set()
-        self._slot_bang = -1.0          # wann zuletzt eine Walze eingerastet ist
 
     # -- Text ----------------------------------------------------------------
     def _gradient(self, size: tuple[int, int], stops) -> pygame.Surface:
@@ -331,8 +318,7 @@ class Renderer:
     # -- Szenen --------------------------------------------------------------
     def draw_idle_hud(self, screen, video_rect, highscores: Highscores, connected: bool,
                       now: float, bag_up: bool = False, sensor_missing: bool = False,
-                      sensor_found: bool = False, sensor_hint: str = "",
-                      slot_muenzen: int | None = None) -> None:
+                      sensor_found: bool = False, sensor_hint: str = "") -> None:
         u = self.u
         _vx, vy, _vw, vh = video_rect
         top_m, bot_m = vy, self.h - (vy + vh)
@@ -340,8 +326,7 @@ class Renderer:
         # Freier Platz über dem Video (z.B. 5:4-Monitor): Titel
         if top_m >= 9 * u:
             font = self.f_big if self.f_big.get_height() < top_m * 0.85 else self.f_mid
-            name = "BOXAUTOMAT" if slot_muenzen is None else "LUCKY PUNCH"
-            title = self.text(font, name, gradient=FIRE, outline=self._ol(font))
+            title = self.text(font, "BOXAUTOMAT", gradient=FIRE, outline=self._ol(font))
             self._put(screen, title, self.w / 2, top_m / 2)
 
         # Leiste unten: über dem Video halbtransparent, im freien Rand direkt
@@ -356,13 +341,10 @@ class Renderer:
             pygame.draw.line(screen, (0, 140, 180), (0, y0), (self.w, y0), max(2, int(u * 0.3)))
         cy = y0 + bar_h / 2
 
-        # links: Highscore, im Slot-Modus die Münzen
+        # links: Highscore
         x = 4 * u
-        if slot_muenzen is None:
-            label, value = "HI SCORE", str(highscores.best) if highscores.best else "---"
-        else:
-            label, value = "MUENZEN", str(slot_muenzen)
-        self._put(screen, self.text(self.f_tiny, label, CYAN), x, cy - 1.2 * u, "bottomleft")
+        value = str(highscores.best) if highscores.best else "---"
+        self._put(screen, self.text(self.f_tiny, "HI SCORE", CYAN), x, cy - 1.2 * u, "bottomleft")
         self._put(screen, self.text(self.f_seg, value, AMBER, aa=True), x, cy - 0.4 * u, "topleft")
 
         # Mitte: Aufforderung, blinkt im Arcade-Takt
@@ -373,8 +355,7 @@ class Renderer:
             hint = self.text(self.f_tiny, sensor_hint or "KABEL AM SENSOR PRUEFEN", WHITE, outline=2)
             self._put(screen, hint, self.w / 2, cy + 2.6 * u)
         elif (now % 1.2) < 0.85:
-            label, grad = (("BAG RUNTERLASSEN", ICE) if bag_up else
-                           ("HAU DRAUF", FIRE) if slot_muenzen is None else ("HAU ZUM DREHEN", FIRE))
+            label, grad = ("BAG RUNTERLASSEN", ICE) if bag_up else ("HAU DRAUF", FIRE)
             call = self.text(self.f_mid, label, gradient=grad, outline=self._ol(self.f_mid))
             self._put(screen, call, self.w / 2, cy)
 
@@ -476,251 +457,6 @@ class Renderer:
         self._sunburst(self._lo_fx, cx / self._block, cy / self._block, angle, color)
         self._lo.blit(self._lo_fx, (0, 0))
         pygame.transform.scale(self._lo, (self.w, self.h), screen)
-
-    # -- Slotmaschine --------------------------------------------------------
-    def _symbol(self, name: str, s: int, blur: bool = False) -> pygame.Surface:
-        key = (name, s, blur)
-        surf = self._sym.get(key)
-        if surf is not None:
-            return surf
-        if blur:    # Bewegungsunschärfe: senkrecht zusammenstauchen und wieder strecken
-            sharp = self._symbol(name, s)
-            small = pygame.transform.smoothscale(sharp, (s, max(2, s // 7)))
-            surf = pygame.transform.smoothscale(small, (s, s))
-        else:
-            surf = self._draw_symbol(name, s)
-        self._sym[key] = surf
-        return surf
-
-    def _draw_symbol(self, name: str, s: int) -> pygame.Surface:
-        surf = pygame.Surface((s, s), pygame.SRCALPHA)
-        o = max(2, s // 30)                 # Umrandung
-
-        def pt(x, y):
-            return (x * s, y * s)
-
-        def circle(col, x, y, r, outline=True):
-            if outline:
-                pygame.draw.circle(surf, INK, pt(x, y), r * s + o)
-            pygame.draw.circle(surf, col, pt(x, y), r * s)
-
-        def poly(col, pts):
-            pts = [pt(*q) for q in pts]
-            pygame.draw.polygon(surf, col, pts)
-            pygame.draw.polygon(surf, INK, pts, o)
-
-        if name == "KIRSCHE":
-            green = (40, 170, 60)
-            for x0, y0 in ((0.32, 0.68), (0.68, 0.72)):
-                pygame.draw.line(surf, INK, pt(x0, y0 - 0.12), pt(0.56, 0.16), max(3, s // 14) + 2 * o)
-            for x0, y0 in ((0.32, 0.68), (0.68, 0.72)):
-                pygame.draw.line(surf, green, pt(x0, y0 - 0.12), pt(0.56, 0.16), max(3, s // 14))
-            poly((60, 200, 70), ((0.56, 0.16), (0.74, 0.06), (0.9, 0.12), (0.72, 0.22)))
-            for x0, y0 in ((0.32, 0.68), (0.68, 0.72)):
-                circle((215, 10, 30), x0, y0, 0.19)
-                circle((255, 140, 150), x0 - 0.07, y0 - 0.07, 0.045, outline=False)
-        elif name == "ZITRONE":
-            rect = pygame.Rect(*pt(0.1, 0.24), *pt(0.8, 0.54))
-            pygame.draw.ellipse(surf, INK, rect.inflate(2 * o, 2 * o))
-            circle((255, 222, 40), 0.1, 0.51, 0.06)
-            circle((255, 222, 40), 0.9, 0.51, 0.06)
-            pygame.draw.ellipse(surf, (255, 222, 40), rect)
-            pygame.draw.ellipse(surf, (255, 246, 160), pygame.Rect(*pt(0.26, 0.31), *pt(0.32, 0.14)))
-        elif name == "GLOCKE":
-            gold, dark = (255, 196, 30), (200, 120, 10)
-            circle(gold, 0.5, 0.12, 0.05)
-            poly(gold, ((0.3, 0.3), (0.4, 0.16), (0.6, 0.16), (0.7, 0.3), (0.78, 0.62),
-                        (0.88, 0.74), (0.12, 0.74), (0.22, 0.62)))
-            poly(dark, ((0.6, 0.18), (0.7, 0.3), (0.78, 0.62), (0.88, 0.74), (0.66, 0.74)))
-            pygame.draw.rect(surf, INK, pygame.Rect(*pt(0.08, 0.72), *pt(0.84, 0.1)), border_radius=o * 2)
-            pygame.draw.rect(surf, gold, pygame.Rect(*pt(0.08, 0.72), *pt(0.84, 0.1)).inflate(-2 * o, -2 * o),
-                             border_radius=o)
-            circle(dark, 0.5, 0.88, 0.07)
-            pygame.draw.line(surf, (255, 240, 170), pt(0.36, 0.3), pt(0.3, 0.6), max(2, s // 22))
-        elif name == "STERN":
-            pts = []
-            for i in range(10):
-                r = 0.44 if i % 2 == 0 else 0.19
-                a = -math.pi / 2 + i * math.pi / 5
-                pts.append((0.5 + r * math.cos(a), 0.54 + r * math.sin(a)))
-            poly((60, 190, 255), pts)
-            inner = [(0.5 + (x - 0.5) * 0.55, 0.5 + (y - 0.54) * 0.55) for x, y in pts]
-            pygame.draw.polygon(surf, (190, 240, 255), [pt(*q) for q in inner])
-        elif name == "BAR":
-            rect = pygame.Rect(*pt(0.06, 0.28), *pt(0.88, 0.44))
-            pygame.draw.rect(surf, (255, 196, 30), rect, border_radius=max(3, s // 12))
-            pygame.draw.rect(surf, INK, rect.inflate(-3 * o, -3 * o), border_radius=max(2, s // 16))
-            font = _font(self._font_arcade_path, int(s * 0.34))
-            txt = font.render("BAR", False, WHITE)
-            surf.blit(txt, txt.get_rect(center=rect.center))
-        else:   # SIEBEN
-            font = _font(self._font_arcade_path, int(s * 1.05))
-            seven = self._render_text(font, "7", RED, REEL_RED, max(3, s // 22), False)
-            if seven.get_height() > s:
-                k = s / seven.get_height()
-                seven = pygame.transform.smoothscale(seven, (int(seven.get_width() * k), s))
-            surf.blit(seven, seven.get_rect(center=(s // 2, int(s * 0.52))))
-        return surf
-
-    def _shade(self, size: tuple[int, int]) -> pygame.Surface:
-        """Walze wie ein Zylinder: oben und unten dunkler."""
-        if self._reel_shade is None or self._reel_shade.get_size() != size:
-            w, h = size
-            col = pygame.Surface((1, h), pygame.SRCALPHA)
-            for y in range(h):
-                d = abs(y - h / 2) / (h / 2)
-                col.set_at((0, y), (20, 10, 30, int(235 * d ** 2.2)))
-            self._reel_shade = pygame.transform.scale(col, size)
-        return self._reel_shade
-
-    def draw_slot(self, screen, game: Game, now: float) -> None:
-        """Drei Walzen statt Punkten: drehen nach dem Schlag los und rasten nacheinander ein."""
-        dreh: Dreh = game.dreh
-        u = self.u
-        dt = self._tick(now)
-        t = now - game.state_since if game.state == State.COUNTING else dreh.dauer + (now - game.state_since)
-        if self._slot_id is not dreh:
-            self._slot_id = dreh
-            self._slot_stopped = set()
-            self._slot_bang = -1.0
-            self._burst(self.w / 2, self.h * 0.45, 60, (AMBER, RED, WHITE), 90 * u)
-        all_stopped = t >= dreh.stop_zeiten[-1]
-        cx, cy = self.w / 2, self.h * 0.45
-        win = dreh.gewinn > 0
-
-        glow = (255, 190, 0, 40) if all_stopped and win else (255, 40, 20, 18)
-        self._mosaic_bg(screen, cx, cy, now * (1.4 if not all_stopped else 0.3), glow)
-
-        # Geometrie
-        cell = int(min(self.h * 0.16, self.w * 0.15))
-        rw, rh = int(cell * 1.3), int(cell * 2.7)
-        gap = int(cell * 0.2)
-        total = 3 * rw + 2 * gap
-        x0 = int(cx - total / 2)
-        top = int(cy - rh / 2)
-
-        shake = 0
-        since_bang = now - self._slot_bang
-        if since_bang < 0.18:
-            shake = int(u * 1.2 * (1 - since_bang / 0.18) * (1 if int(now * 60) % 2 else -1))
-
-        # Gehäuse
-        pad = int(cell * 0.28)
-        case = pygame.Rect(x0 - pad, top - pad + shake, total + 2 * pad, rh + 2 * pad)
-        r = int(1.6 * u)
-        pygame.draw.rect(screen, (34, 34, 46), case, border_radius=r)
-        pygame.draw.rect(screen, (86, 86, 104), case, width=max(2, int(0.35 * u)), border_radius=r)
-        for sx in (case.left + 1.3 * u, case.right - 1.3 * u):
-            for sy in (case.top + 1.3 * u, case.bottom - 1.3 * u):
-                pygame.draw.circle(screen, (120, 120, 136), (int(sx), int(sy)), max(2, int(0.45 * u)))
-
-        gewinner = self._gewinner(dreh.symbole) if all_stopped and win else set()
-        blink = int(now * 6) % 2 == 0
-        for i in range(3):
-            pos, stopped = walzen_position(dreh, i, t)
-            if stopped and i not in self._slot_stopped:     # zack: Walze rastet ein
-                self._slot_stopped.add(i)
-                self._slot_bang = now
-                self._burst(x0 + i * (rw + gap) + rw / 2, cy, 18, (AMBER, WHITE), 50 * u)
-            prev, _ = walzen_position(dreh, i, t - 1 / 60)
-            fast = abs(pos - prev) * 60 > 9
-            rect = pygame.Rect(x0 + i * (rw + gap), top + shake, rw, rh)
-            self._draw_reel(screen, rect, i, pos, cell, fast)
-            spannung = (i == 2 and not stopped and dreh.symbole[0] == dreh.symbole[1]
-                        and t > dreh.stop_zeiten[1])
-            if (i in gewinner and blink) or (spannung and blink):
-                pygame.draw.rect(screen, AMBER, rect.inflate(int(u), int(u)), width=max(3, int(0.6 * u)),
-                                 border_radius=int(0.6 * u))
-
-        # Gewinnlinie mit Pfeilen außen
-        ly = int(cy) + shake
-        lw = max(2, int(0.35 * u))
-        pygame.draw.line(screen, (255, 36, 24), (x0 - pad // 2, ly), (x0 + total + pad // 2, ly), lw)
-        a = 1.6 * u
-        for x, d in ((case.left - 0.4 * u, 1), (case.right + 0.4 * u, -1)):
-            pygame.draw.polygon(screen, RED, [(x - d * a * 1.4, ly - a), (x - d * a * 1.4, ly + a), (x, ly)])
-
-        # Titel und Einsatz
-        title = self.text(self.f_big, "LUCKY PUNCH", gradient=FIRE, outline=self._ol(self.f_big))
-        self._put(screen, title, cx, self.h * 0.08)
-        if dreh.aufgefuellt and t < dreh.dauer + 2.0:
-            self._put(screen, self.text(self.f_small, "PLEITE  NEUE MUENZEN", CYAN, outline=2),
-                      cx, self.h * 0.155)
-
-        # Anzeigen unter den Walzen
-        iy = case.bottom + 4.5 * u
-        coins = dreh.muenzen - dreh.gewinn
-        if all_stopped:
-            k = _ease_out((t - dreh.stop_zeiten[-1]) / 0.8)
-            coins = int(round(coins + dreh.gewinn * k))
-        boxes = (("EINSATZ", dreh.einsatz, AMBER), ("GEWINN", dreh.gewinn if all_stopped else 0,
-                 GREEN if all_stopped and win else GREY), ("MUENZEN", coins, CYAN))
-        for j, (label, value, col) in enumerate(boxes):
-            bx = cx + (j - 1) * total / 3
-            self._put(screen, self.text(self.f_tiny, label, col), bx, iy, "midbottom")
-            self._put(screen, self.text(self.f_seg, str(value), col, aa=True), bx, iy + 0.8 * u, "midtop")
-
-        if all_stopped:
-            since = t - dreh.stop_zeiten[-1]
-            grad = SLOT_ARTEN.get(dreh.art)
-            label = dreh.art if grad else "NIX  NOCHMAL HAUEN"
-            font = self.f_big if dreh.art == "JACKPOT" else self.f_mid
-            surf = (self.text(font, label, gradient=grad, outline=self._ol(font)) if grad
-                    else self.text(self.f_small, label, GREY, outline=2))
-            pop = 1 + 0.7 * (1 - _ease_out(since / 0.3))
-            if pop > 1.001:
-                sw, sh = surf.get_size()
-                surf = pygame.transform.scale(surf, (int(sw * pop), int(sh * pop)))
-            if dreh.art != "JACKPOT" or int(now * 3) % 3 != 2:
-                self._put(screen, surf, cx, self.h * 0.91)
-            if dreh.art == "JACKPOT" or dreh.faktor >= 10:
-                self._confetti(dt)
-            if game.state == State.RESULT:
-                left = 1 - game.progress(now)
-                bw = self.w * 0.6 * left
-                pygame.draw.rect(screen, CYAN, (cx - bw / 2, self.h - 1.4 * u, bw, max(2, 0.5 * u)))
-
-        self._draw_sparks(screen)
-        since_hit = now - game.state_since
-        if game.state == State.COUNTING and since_hit < 0.12:
-            self._flash.set_alpha(int(255 * (1 - since_hit / 0.12)))
-            screen.blit(self._flash, (0, 0))
-
-    @staticmethod
-    def _gewinner(symbole) -> set[int]:
-        """Welche Walzen zum Gewinn gehören (zum Aufblinken)."""
-        a, b, c = symbole
-        if a == b == c:
-            return {0, 1, 2}
-        if symbole.count("KIRSCHE") == 2:
-            return {i for i, x in enumerate(symbole) if x == "KIRSCHE"}
-        if a == b:
-            return {0, 1}
-        if b == c:
-            return {1, 2}
-        return set()
-
-    def _draw_reel(self, screen, rect: pygame.Rect, walze: int, pos: float, cell: int,
-                   fast: bool) -> None:
-        band = WALZEN[walze]
-        n = len(band)
-        pygame.draw.rect(screen, REEL_BG, rect)
-        old_clip = screen.get_clip()
-        screen.set_clip(rect)
-        size = int(cell * 0.86)
-        base = math.floor(pos)
-        for j in range(base - 2, base + 3):
-            y = rect.centery + (pos - j) * cell
-            if y < rect.top - cell or y > rect.bottom + cell:
-                continue
-            sym = self._symbol(band[j % n], size, fast)
-            screen.blit(sym, sym.get_rect(center=(rect.centerx, int(y))))
-            if not fast:    # Trennstrich zwischen den Feldern
-                ly = int(y + cell / 2)
-                pygame.draw.line(screen, (215, 205, 180), (rect.left, ly), (rect.right, ly), max(1, cell // 60))
-        screen.blit(self._shade(rect.size), rect.topleft)
-        screen.set_clip(old_clip)
-        pygame.draw.rect(screen, INK, rect, width=max(2, int(self.u * 0.3)))
 
     def _draw_led_panel(self, screen, value: int, cx: float, cy: float) -> None:
         """7-Segment-Anzeige im Gehäuse: Geistersegmente, rote Ziffern, Leuchten."""
