@@ -143,3 +143,34 @@ def test_app_slot_umschalten(tmp_path):
     assert rec.mehr["modus"] == "boxen" and rec.mehr["muenzen"] == dreh["muenzen"]
     assert json.loads((tmp_path / "slot.json").read_text(encoding="utf-8"))["modus"] == "boxen"
     assert not (tmp_path / "hs.json").exists() or '"eintraege": []' in (tmp_path / "hs.json").read_text()
+
+
+def test_slot_ui_eigenstaendig_und_fallback(tmp_path):
+    """SlotUI zeichnet Idle, Drehen und Gewinn vollständig selbst – auch ohne Grafikdateien."""
+    import pygame
+    from boxautomat.slot_ui import SlotUI
+
+    pygame.display.init()
+    pygame.font.init()
+    try:
+        screen = pygame.display.set_mode((640, 480))
+        hs = Highscores(tmp_path / "hs.json", 10)
+        slot = Slot(tmp_path / "slot.json", start_modus="slot", rng=random.Random(3))
+        game = Game(GameConfig(min_hit_interval=0.0), hs, slot)
+
+        # Mit echten Assets & mit fehlendem Asset-Ordner (Rückfall-Grafik) testen
+        for assets_dir in (None, tmp_path / "nicht_da"):
+            ui = SlotUI((640, 480), assets_dir)
+            screen.fill((0, 255, 0))
+            ui.draw(screen, slot, game, 1.0)
+            # Hintergrund wird komplett überzeichnet (kein Grün/Boxautomat-Hintergrund mehr sichtbar)
+            assert screen.get_at((10, 10))[:3] != (0, 255, 0)
+            assert game.on_hit(900, 2.0)
+            ui.draw(screen, slot, game, 2.5)
+            game.update(2.0 + game.dreh.dauer + 0.1)
+            assert game.state == State.RESULT
+            ui.draw(screen, slot, game, 2.0 + game.dreh.dauer + 0.5)
+            game.update(2.0 + game.dreh.dauer + 10.0)
+            assert game.state == State.IDLE
+    finally:
+        pygame.quit()

@@ -31,9 +31,11 @@ boxautomat/                  Python-App
   protocol.py                Parser für die Zeilen vom Arduino
   video.py                   Video-Loop & transparentes Overlay (OpenCV)
   ui.py                      Zeichnen von Score, Balken, Scoreboard
+  slot.py                    Slotmaschine „Lucky Punch“ (Walzen, Auszahlung, Münzen)
+  slot_ui.py                 Eigenständiges Casino-Vollbild-UI für die Slotmaschine
   highscores.py              Top-10 mit Namen als JSON (absturzsicher gespeichert, Monatsarchiv)
   mqtt_bridge.py             Verbindung zu Ted über MQTT
-assets/                      Videos, Schriften, Icon
+assets/                      Videos, Schriften, Icon, Slot-Grafiken (assets/slot/)
 tests/                       pytest – läuft auch ohne Bildschirm und Arduino
 config.example.toml          alle Einstellungen
 install.sh / run_boxautomat.sh
